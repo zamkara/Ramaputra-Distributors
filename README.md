@@ -2,6 +2,12 @@
 
 Small Android and iOS shells for the DMS website. Android uses the platform WebView; iOS uses UIKit and WKWebView (iOS 16+, iPhone and iPad). There are no third-party app dependencies. iOS displays **Distributors** on the Home Screen. Both platforms reuse the repository's icon mark, background color, and page color algorithm.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/preview_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/preview_light.png">
+  <img src="assets/preview_light.png" alt="Distributor Ramaputra app preview" width="320">
+</picture>
+
 ## Production release
 
 A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:
