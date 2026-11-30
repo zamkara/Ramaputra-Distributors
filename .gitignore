@@ -1,6 +1,21 @@
 *~
 .DS_Store
 .env
+.env.*
+!.env.example
 .idea/
 .vscode/
 *.iml
+
+# Apple signing material and local Xcode state
+*.p12
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
+*.xcarchive/
+*.ipa
+DerivedData/
+xcuserdata/
+*.xcuserstate
+__pycache__/

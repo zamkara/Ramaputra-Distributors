@@ -1,0 +1,25 @@
+name: Validate builds
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Validate scripts and signing configuration
+        run: |
+          bash -n build-android.sh build-ios.sh ios/ci-release.sh version.env
+          python3 -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path("ios").glob("*.py")]'
+          python3 -m unittest discover -s tests -v
+      - name: Build unsigned simulator app
+        env:
+          RPD_UPSTREAM_URL: https://example.com
+        run: bash build-ios.sh simulator

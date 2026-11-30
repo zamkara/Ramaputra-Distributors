@@ -1,58 +1,135 @@
 # Distributor Ramaputra
 
-Android WebView shell for the Distributor Ramaputra web application. The app includes a vector launcher icon, a splash screen, and status and navigation bar colors that follow the page.
+Small Android and iOS shells for the DMS website. Android uses the platform WebView; iOS uses UIKit and WKWebView (iOS 16+, iPhone and iPad). There are no third-party app dependencies. iOS displays **Distributors** on the Home Screen. Both platforms reuse the repository's icon mark, background color, and page color algorithm.
 
-## Requirements
+## Production release
 
-- JDK 17 or newer
-- Android SDK Platform 37
-- Android SDK Build-Tools
+A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:
 
-## Local setup
+1. Validate all signing configuration, shared version, scripts, and signing tests. Reject an existing release tag before building.
+2. Build and verify the signed Android APK and iOS IPA in parallel.
+3. Verify the downloaded artifacts, give them versioned filenames, and generate checksums covering both platforms and iOS debug symbols.
+4. Publish all assets in **one GitHub Release**, tagged `v<VERSION_NAME>`, targeting the exact triggering commit. GitHub CLI uploads the assets to a draft before publishing.
 
-Copy `.env.example` to `.env` and set:
+If either platform fails, the publish job does not run. Existing published releases are never overwritten. Workflows are serialized; increase both version values for each new release. Release notes list commits since the previous published release, including changes from earlier unsuccessful pushes.
 
-| Variable | Purpose |
-| --- | --- |
-| `RPD_UPSTREAM_URL` | HTTPS origin loaded by the WebView |
-| `RPD_RELEASE_KEYSTORE` | Path to the release keystore (`.jks`) |
-| `RPD_RELEASE_KEY_ALIAS` | Key alias inside the keystore |
-| `RPD_RELEASE_STORE_PASSWORD` | Keystore password |
-| `RPD_RELEASE_KEY_PASSWORD` | Key password |
+This publishes a GitHub Release. It does not upload to App Store Connect or Google Play.
 
-Build the signed release APK:
+### Shared version
+
+Edit only `version.env`:
 
 ```sh
-./build.sh
+VERSION_NAME=1.0.7
+VERSION_CODE=11
 ```
 
-The APK is written to `/tmp/rpd-dms/app-release.apk`. Build output and caches stay outside this repository. On a local machine, the script also sends the APK to file.kiwi. GitHub Actions skips that upload.
+Both builds and the release tag use these values. The marketing version has three numeric components; the build number is 1–9999. Local builds may override them with `RPD_VERSION_NAME` and `RPD_VERSION_CODE`. CI passes the same validated version to both build jobs.
 
-## Versioning
+### Required GitHub repository secrets
 
-The release version lives in `build.sh`:
-
-- `RPD_VERSION_NAME` defaults to `1.0.5`
-- `RPD_VERSION_CODE` defaults to `9`
-
-Override either value in the environment when you need a one-off build. For a published release, change the defaults in `build.sh` and raise both numbers. Each GitHub Release uses `v` plus `RPD_VERSION_NAME` as its tag, so a push that does not bump the version cannot publish a second release for the same tag.
-
-## GitHub release
-
-A push of `main` to GitHub runs the Build & release workflow. The workflow compiles the signed APK, then publishes a GitHub Release. The release notes are the commit subjects included in that push, oldest first. The first release lists every commit on `main`.
-
-Create these Actions secrets on the GitHub repository before that push. `GITHUB_TOKEN` is provided by Actions and is not one of them.
+Keep the five existing secrets for Android and the shared upstream:
 
 | Secret | Value |
 | --- | --- |
-| `RPD_UPSTREAM_URL` | Same origin as the local `RPD_UPSTREAM_URL` |
-| `RPD_RELEASE_KEYSTORE_BASE64` | Base64 of the release keystore, one line |
-| `RPD_RELEASE_KEY_ALIAS` | Same alias as the local build |
-| `RPD_RELEASE_STORE_PASSWORD` | Keystore password |
-| `RPD_RELEASE_KEY_PASSWORD` | Key password |
+| `RPD_UPSTREAM_URL` | HTTPS origin, such as `https://dmsx.ramaputra.co.id` |
+| `RPD_RELEASE_KEYSTORE_BASE64` | Existing production Android keystore, Base64 |
+| `RPD_RELEASE_KEY_ALIAS` | Alias in that production keystore |
+| `RPD_RELEASE_STORE_PASSWORD` | Production keystore password |
+| `RPD_RELEASE_KEY_PASSWORD` | Production key password |
 
-Encode the keystore without wrapping the line:
+Add these **four iOS secrets**:
+
+| Secret | Value |
+| --- | --- |
+| `RPD_IOS_CERTIFICATE_BASE64` | Exported Apple Distribution certificate **including its private key**, as a password-protected .p12 encoded in Base64 |
+| `RPD_IOS_CERTIFICATE_PASSWORD` | Password used to export that .p12 |
+| `RPD_IOS_PROFILE_BASE64` | Distribution .mobileprovision, Base64, matching the bundle ID and export method |
+| `RPD_IOS_TEAM_ID` | The 10-character Apple Developer Team ID |
+
+No separate keychain-password secret is needed: CI generates a temporary one. The profile name is read from the signed provisioning profile, so no `RPD_IOS_PROFILE_NAME` GitHub secret is needed. `GITHUB_TOKEN` is supplied by Actions. Apple API keys are not needed for this GitHub-only release.
+
+On macOS, copy the Base64 value without printing it to Terminal:
 
 ```sh
-base64 -w0 /path/to/release.jks
+base64 -i /path/to/distribution.p12 | tr -d '\n' | pbcopy
+base64 -i /path/to/distribution.mobileprovision | tr -d '\n' | pbcopy
 ```
+
+Run each command separately and paste into its matching repository secret. Preserve the existing Android production keystore: the generated local testing keystore in your local `.env` is not the production signing identity and must not replace the GitHub secret.
+
+### GitHub repository variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RPD_IOS_BUNDLE_ID` | `id.co.ramaputra.dms` | Explicit App ID matching the profile |
+| `RPD_IOS_EXPORT_METHOD` | `app-store-connect` | Distribution method matching the profile |
+
+Choose the iOS distribution method deliberately:
+
+- `app-store-connect`: IPA for App Store Connect/TestFlight upload; the GitHub download is not directly installable.
+- `release-testing`: Ad Hoc IPA for devices whose UDIDs are included in the profile.
+- `enterprise`: In-house IPA requiring an eligible Apple enterprise account and profile.
+
+CI rejects expired, development, wrong-team, wrong-platform, or wrong-App-ID profiles and requires a valid imported signing identity whose certificate is included in the profile. It verifies the exported IPA signature. Temporary certificates, keychains, provisioning profiles, and Android keystore files are cleaned up. Intermediate Actions artifacts expire after seven days; published release assets remain.
+
+## Local builds
+
+Copy `.env.example` to `.env`. This file is ignored by Git and sourced as shell code; use only a trusted file. CI ignores local `.env` and uses repository secrets.
+
+### Android
+
+Requires JDK 17+, Android SDK Platform 37, and Android Build-Tools. Set `ANDROID_HOME` and, if needed, `ANDROID_PLATFORM`.
+
+```sh
+bash build-android.sh
+```
+
+Set `RPD_UPSTREAM_URL`, `RPD_RELEASE_KEYSTORE`, `RPD_RELEASE_KEY_ALIAS`, `RPD_RELEASE_STORE_PASSWORD`, and `RPD_RELEASE_KEY_PASSWORD`. The signed APK is written to `/tmp/rpd-dms/app-release.apk`. Local builds retain the existing file.kiwi upload behavior; CI skips it.
+
+### iOS simulator
+
+Requires macOS, full Xcode with the iOS platform installed, and Python 3. Select full Xcode in **Xcode Settings → Locations → Command Line Tools**, or set `DEVELOPER_DIR` for the command.
+
+```sh
+bash build-ios.sh simulator
+```
+
+No Apple signing credentials are required. `RPD_IOS_BUILD_MODE=simulator` in `.env` also makes the simulator the default for `bash build-ios.sh`. An explicit argument overrides this setting. Output: `/tmp/rpd-dms/ios/Distributor Ramaputra.app`.
+
+### Physical iPhone development
+
+```sh
+bash build-ios.sh device
+```
+
+This opens a persistent development Xcode project under `RPD_IOS_OUTPUT_DIR` with automatic signing. If it cannot open automatically, open the printed project path using **File → Open** in Xcode.
+
+Connect your iPhone and trust the Mac. Add your Apple Account in **Xcode Settings → Apple Accounts**. Select the RPD target, choose your team under **Signing & Capabilities**, select the iPhone as the run destination, enable Developer Mode when prompted, and Run. Use a unique bundle ID if Xcode requires one. Regenerate the development project after source changes and select your team again.
+
+### Signed iOS release
+
+Install your Apple Distribution certificate/private key and distribution profile locally. Set `RPD_UPSTREAM_URL`, `RPD_IOS_BUNDLE_ID`, `RPD_IOS_TEAM_ID`, `RPD_IOS_PROFILE_NAME` (the profile's Name), and `RPD_IOS_EXPORT_METHOD`, then run:
+
+```sh
+bash build-ios.sh release
+```
+
+Outputs: `app-release.ipa`, `dSYMs.zip`, and `SHA256SUMS` under `/tmp/rpd-dms/ios/`. Override that directory with `RPD_IOS_OUTPUT_DIR`. Signing credentials and generated projects are excluded from Git. Always check the build exit status before using existing output files.
+
+## Validation and size
+
+Pull requests run signing-configuration tests and an unsigned iOS simulator build without secrets.
+
+```sh
+bash -n build-android.sh build-ios.sh ios/ci-release.sh version.env
+python3 -m unittest discover -s tests -v
+```
+
+Release builds use Swift `-Osize`, whole-module optimization, dead-code stripping, and symbol stripping. dSYMs stay outside the app. The isolated, origin-checked WebKit bridge updates system bar colors when they change; it does not poll JavaScript periodically and holds its controller weakly.
+
+The system launch screen and native loading view adapt to iOS Light/Dark Mode using the repository's neutral palette: a light background with a dark mark in Light Mode, and `launch_background` with a light mark in Dark Mode (including a night color override when present). The app icon keeps its existing brand colors. The native logo remains visible until the page finishes loading. The transparent WebView and overscroll background then follow the page colors.
+
+Measure distribution size from the signed IPA after export. Simulator bundles can include multiple architectures and are not a device download-size estimate. Website data, caches, and separate dSYMs are not part of the native app payload.
+
+Before an App Store submission, confirm the website's privacy disclosures and permissions match its actual behavior. The included privacy manifest describes the native shell; GitHub publication does not imply App Store approval.
