@@ -37,30 +37,18 @@ jobs:
           RPD_RELEASE_KEY_ALIAS: ${{ secrets.RPD_RELEASE_KEY_ALIAS }}
           RPD_RELEASE_STORE_PASSWORD: ${{ secrets.RPD_RELEASE_STORE_PASSWORD }}
           RPD_RELEASE_KEY_PASSWORD: ${{ secrets.RPD_RELEASE_KEY_PASSWORD }}
-          RPD_IOS_CERTIFICATE_BASE64: ${{ secrets.RPD_IOS_CERTIFICATE_BASE64 }}
-          RPD_IOS_CERTIFICATE_PASSWORD: ${{ secrets.RPD_IOS_CERTIFICATE_PASSWORD }}
-          RPD_IOS_PROFILE_BASE64: ${{ secrets.RPD_IOS_PROFILE_BASE64 }}
-          RPD_IOS_TEAM_ID: ${{ secrets.RPD_IOS_TEAM_ID }}
-          RPD_IOS_EXPORT_METHOD: ${{ vars.RPD_IOS_EXPORT_METHOD || 'app-store-connect' }}
         run: |
           set -euo pipefail
           missing=()
-          for name in RPD_UPSTREAM_URL RPD_RELEASE_KEYSTORE_BASE64 RPD_RELEASE_KEY_ALIAS RPD_RELEASE_STORE_PASSWORD RPD_RELEASE_KEY_PASSWORD RPD_IOS_CERTIFICATE_BASE64 RPD_IOS_CERTIFICATE_PASSWORD RPD_IOS_PROFILE_BASE64 RPD_IOS_TEAM_ID; do
+          for name in RPD_UPSTREAM_URL RPD_RELEASE_KEYSTORE_BASE64 RPD_RELEASE_KEY_ALIAS RPD_RELEASE_STORE_PASSWORD RPD_RELEASE_KEY_PASSWORD; do
             [[ -n "${!name}" ]] || missing+=("$name")
           done
           if (("${#missing[@]}")); then
             printf 'Missing repository secrets: %s\n' "${missing[*]}"
             exit 1
           fi
-          case "$RPD_IOS_EXPORT_METHOD" in
-            app-store-connect|release-testing|enterprise) ;;
-            *) echo "Unsupported RPD_IOS_EXPORT_METHOD"; exit 1 ;;
-          esac
           python3 - <<'PY'
-          import base64
-          import binascii
           import os
-          import re
           from urllib.parse import urlsplit
           value = os.environ["RPD_UPSTREAM_URL"]
           url = urlsplit(value)
@@ -69,18 +57,6 @@ jobs:
                   or any(c.isspace() for c in value)):
               raise SystemExit("RPD_UPSTREAM_URL must be an HTTPS origin.")
           url.port
-          if not re.fullmatch(r"[A-Z0-9]{10}", os.environ["RPD_IOS_TEAM_ID"]):
-              raise SystemExit("Invalid Apple Team ID.")
-          for name in ("RPD_IOS_CERTIFICATE_BASE64", "RPD_IOS_PROFILE_BASE64"):
-              value = "".join(os.environ[name].split())
-              if value.upper() == "PLACEHOLDER":
-                  raise SystemExit(f"{name} is still PLACEHOLDER. Signed iOS releases require real Apple signing files.")
-              try:
-                  data = base64.b64decode(value, validate=True)
-              except (ValueError, binascii.Error):
-                  raise SystemExit(f"{name} must contain the base64-encoded signing file.")
-              if not data or data[0] != 0x30:
-                  raise SystemExit(f"{name} does not contain a DER signing file.")
           PY
       - name: Read shared version and reject existing tags
         id: version
@@ -155,7 +131,7 @@ jobs:
           retention-days: 7
 
   ios:
-    name: Build signed iOS IPA
+    name: Build unsigned iOS IPA
     needs: prepare
     runs-on: macos-15
     timeout-minutes: 30
@@ -166,23 +142,18 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build and verify signed IPA
+      - name: Build unsigned device IPA
         env:
           RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
-          RPD_IOS_CERTIFICATE_BASE64: ${{ secrets.RPD_IOS_CERTIFICATE_BASE64 }}
-          RPD_IOS_CERTIFICATE_PASSWORD: ${{ secrets.RPD_IOS_CERTIFICATE_PASSWORD }}
-          RPD_IOS_PROFILE_BASE64: ${{ secrets.RPD_IOS_PROFILE_BASE64 }}
-          RPD_IOS_TEAM_ID: ${{ secrets.RPD_IOS_TEAM_ID }}
           RPD_IOS_BUNDLE_ID: ${{ vars.RPD_IOS_BUNDLE_ID || 'id.co.ramaputra.dms' }}
-          RPD_IOS_EXPORT_METHOD: ${{ vars.RPD_IOS_EXPORT_METHOD || 'app-store-connect' }}
         run: |
           xcodebuild -version
-          bash ios/ci-release.sh
+          bash build-ios.sh unsigned
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-release
           path: |
-            /tmp/rpd-dms/ios/app-release.ipa
+            /tmp/rpd-dms/ios/app-unsigned.ipa
             /tmp/rpd-dms/ios/dSYMs.zip
             /tmp/rpd-dms/ios/SHA256SUMS
           if-no-files-found: error
@@ -217,10 +188,10 @@ jobs:
           set -euo pipefail
           (cd release && sha256sum --check SHA256SUMS)
           test -s release/app-release.apk
-          test -s release/app-release.ipa
+          test -s release/app-unsigned.ipa
           test -s release/dSYMs.zip
           mv release/app-release.apk "release/distributor-ramaputra-$VERSION_NAME.apk"
-          mv release/app-release.ipa "release/distributor-ramaputra-$VERSION_NAME.ipa"
+          mv release/app-unsigned.ipa "release/distributor-ramaputra-$VERSION_NAME-unsigned.ipa"
           mv release/dSYMs.zip "release/distributor-ramaputra-$VERSION_NAME-dSYMs.zip"
           (cd release && sha256sum ./*.apk ./*.ipa ./*-dSYMs.zip > SHA256SUMS)
       - name: Collect changes since the previous release
@@ -236,6 +207,8 @@ jobs:
           {
             echo "Android and iOS — version $VERSION_NAME ($VERSION_CODE)"
             echo
+            echo "Android APK is signed. The iOS IPA is unsigned and requires signing before installation on an iPhone."
+            echo
             git log --reverse --pretty=format:'- %s' "$range"
             echo
           } > "$RUNNER_TEMP/changelog.md"
@@ -248,6 +221,6 @@ jobs:
             --title "Distributor Ramaputra $VERSION_NAME ($VERSION_CODE)" \
             --notes-file "$RUNNER_TEMP/changelog.md" \
             "release/distributor-ramaputra-$VERSION_NAME.apk" \
-            "release/distributor-ramaputra-$VERSION_NAME.ipa" \
+            "release/distributor-ramaputra-$VERSION_NAME-unsigned.ipa" \
             "release/distributor-ramaputra-$VERSION_NAME-dSYMs.zip" \
             release/SHA256SUMS

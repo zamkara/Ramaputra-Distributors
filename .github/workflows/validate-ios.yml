@@ -19,6 +19,10 @@ jobs:
           bash -n build-android.sh build-ios.sh ios/ci-release.sh version.env
           python3 -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path("ios").glob("*.py")]'
           python3 -m unittest discover -s tests -v
+      - name: Build unsigned device IPA
+        env:
+          RPD_UPSTREAM_URL: https://example.com
+        run: bash build-ios.sh unsigned
       - name: Build unsigned simulator app
         env:
           RPD_UPSTREAM_URL: https://example.com

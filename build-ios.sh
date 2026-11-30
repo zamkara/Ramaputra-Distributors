@@ -8,7 +8,7 @@ if [[ -z "${CI:-}" && -f "$root/.env" ]]; then
     set +a
 fi
 mode=${1:-${RPD_IOS_BUILD_MODE:-release}}
-[[ "$mode" == simulator || "$mode" == release || "$mode" == device ]] || { echo "Usage: bash build-ios.sh [simulator|release|device]" >&2; exit 1; }
+[[ "$mode" == simulator || "$mode" == release || "$mode" == device || "$mode" == unsigned ]] || { echo "Usage: bash build-ios.sh [simulator|unsigned|release|device]" >&2; exit 1; }
 [[ "$(uname -s)" == Darwin ]] || { echo "iOS builds require macOS and Xcode." >&2; exit 1; }
 : "${RPD_UPSTREAM_URL:?Set RPD_UPSTREAM_URL}"
 source "$root/version.env"
@@ -46,6 +46,20 @@ args=(-project "$work/RPD.xcodeproj" -scheme RPD -configuration Release -derived
 if [[ "$mode" == simulator ]]; then
     xcodebuild "${args[@]}" -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
     ditto "$work/DerivedData/Build/Products/Release-iphonesimulator/Distributor Ramaputra.app" "$output/Distributor Ramaputra.app"
+elif [[ "$mode" == unsigned ]]; then
+    xcodebuild "${args[@]}" -destination 'generic/platform=iOS' -archivePath "$work/RPD.xcarchive" \
+        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= archive
+    app="$work/RPD.xcarchive/Products/Applications/Distributor Ramaputra.app"
+    [[ -d "$app" && -f "$app/Distributor Ramaputra" ]] || { echo "Missing archived device app" >&2; exit 1; }
+    if codesign -d "$app" >/dev/null 2>&1; then
+        echo "Expected an unsigned device app" >&2
+        exit 1
+    fi
+    mkdir -p "$work/package/Payload"
+    ditto "$app" "$work/package/Payload/Distributor Ramaputra.app"
+    ditto -c -k --keepParent "$work/package/Payload" "$output/app-unsigned.ipa"
+    ditto -c -k --keepParent "$work/RPD.xcarchive/dSYMs" "$output/dSYMs.zip"
+    (cd "$output" && shasum -a 256 app-unsigned.ipa dSYMs.zip > SHA256SUMS)
 else
     export RPD_IOS_TEAM_ID RPD_IOS_PROFILE_NAME RPD_IOS_EXPORT_METHOD
     python3 "$root/ios/export-options.py" "$work/ExportOptions.plist"

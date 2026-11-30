@@ -6,8 +6,8 @@ Small Android and iOS shells for the DMS website. Android uses the platform WebV
 
 A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:
 
-1. Validate all signing configuration, shared version, scripts, and signing tests. Reject an existing release tag before building.
-2. Build and verify the signed Android APK and iOS IPA in parallel.
+1. Validate Android signing configuration, shared version, scripts, and signing tests. Reject an existing release tag before building.
+2. Build and verify the signed Android APK and unsigned device iOS IPA in parallel.
 3. Verify the downloaded artifacts, give them versioned filenames, and generate checksums covering both platforms and iOS debug symbols.
 4. Publish all assets in **one GitHub Release**, tagged `v<VERSION_NAME>`, targeting the exact triggering commit. GitHub CLI uploads the assets to a draft before publishing.
 
@@ -38,7 +38,11 @@ Keep the five existing secrets for Android and the shared upstream:
 | `RPD_RELEASE_STORE_PASSWORD` | Production keystore password |
 | `RPD_RELEASE_KEY_PASSWORD` | Production key password |
 
-Add these **four iOS secrets**:
+The workflow needs no iOS signing secrets. It publishes `distributor-ramaputra-<version>-unsigned.ipa`, which requires signing before installation on an iPhone. Existing iOS secrets are ignored by this workflow.
+
+### Optional signed iOS builds
+
+The separate `ios/ci-release.sh` script supports signed builds with these **four iOS secrets**:
 
 | Secret | Value |
 | --- | --- |
@@ -71,7 +75,7 @@ Choose the iOS distribution method deliberately:
 - `release-testing`: Ad Hoc IPA for devices whose UDIDs are included in the profile.
 - `enterprise`: In-house IPA requiring an eligible Apple enterprise account and profile.
 
-CI rejects expired, development, wrong-team, wrong-platform, or wrong-App-ID profiles and requires a valid imported signing identity whose certificate is included in the profile. It verifies the exported IPA signature. Temporary certificates, keychains, provisioning profiles, and Android keystore files are cleaned up. Intermediate Actions artifacts expire after seven days; published release assets remain.
+The optional signed-build script rejects expired, development, wrong-team, wrong-platform, or wrong-App-ID profiles and requires a valid imported signing identity whose certificate is included in the profile. It verifies the exported IPA signature. Temporary certificates, keychains, provisioning profiles, and Android keystore files are cleaned up. Intermediate Actions artifacts expire after seven days; published release assets remain.
 
 ## Local builds
 
@@ -86,6 +90,14 @@ bash build-android.sh
 ```
 
 Set `RPD_UPSTREAM_URL`, `RPD_RELEASE_KEYSTORE`, `RPD_RELEASE_KEY_ALIAS`, `RPD_RELEASE_STORE_PASSWORD`, and `RPD_RELEASE_KEY_PASSWORD`. The signed APK is written to `/tmp/rpd-dms/app-release.apk`. Local builds retain the existing file.kiwi upload behavior; CI skips it.
+
+### Unsigned iOS package
+
+```sh
+bash build-ios.sh unsigned
+```
+
+Builds an optimized Release archive for physical iOS devices without signing credentials, then packages it as `/tmp/rpd-dms/ios/app-unsigned.ipa`. Debug symbols and SHA256 checksums are separate. The IPA needs signing before installation; it is not a simulator app.
 
 ### iOS simulator
 
@@ -119,7 +131,7 @@ Outputs: `app-release.ipa`, `dSYMs.zip`, and `SHA256SUMS` under `/tmp/rpd-dms/io
 
 ## Validation and size
 
-Pull requests run signing-configuration tests and an unsigned iOS simulator build without secrets.
+Pull requests run signing-configuration tests, an unsigned device IPA build, and an iOS simulator build without secrets.
 
 ```sh
 bash -n build-android.sh build-ios.sh ios/ci-release.sh version.env
@@ -130,6 +142,6 @@ Release builds use Swift `-Osize`, whole-module optimization, dead-code strippin
 
 The system launch screen and native loading view adapt to iOS Light/Dark Mode using the repository's neutral palette: a light background with a dark mark in Light Mode, and `launch_background` with a light mark in Dark Mode (including a night color override when present). The app icon keeps its existing brand colors. The native logo remains visible until the page finishes loading. The transparent WebView and overscroll background then follow the page colors.
 
-Measure distribution size from the signed IPA after export. Simulator bundles can include multiple architectures and are not a device download-size estimate. Website data, caches, and separate dSYMs are not part of the native app payload.
+Measure package size from the device IPA; signed export may change its size. Simulator bundles can include multiple architectures and are not a device download-size estimate. Website data, caches, and separate dSYMs are not part of the native app payload.
 
 Before an App Store submission, confirm the website's privacy disclosures and permissions match its actual behavior. The included privacy manifest describes the native shell; GitHub publication does not imply App Store approval.
