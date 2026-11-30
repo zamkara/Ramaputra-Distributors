@@ -14,8 +14,8 @@ A push to `main`, or **Actions → Build & release → Run workflow** on `main`,
 
 1. Validate Android signing configuration, shared version, scripts, and signing tests. Reject an existing release tag before building.
 2. Build and verify the signed Android APK and unsigned device iOS IPA in parallel.
-3. Verify the downloaded artifacts, give them versioned filenames, and generate checksums covering both platforms and iOS debug symbols.
-4. Publish all assets in **one GitHub Release**, tagged `v<VERSION_NAME>`, targeting the exact triggering commit. GitHub CLI uploads the assets to a draft before publishing.
+3. Verify the downloaded artifacts and name the packages `distributor-ramaputra.apk` and `distributor-ramaputra.ipa`.
+4. Publish only these two packages in **one GitHub Release**, tagged `v<VERSION_NAME>`, targeting the exact triggering commit. GitHub CLI uploads the assets to a draft before publishing. Debug symbols and checksums remain internal CI artifacts.
 
 If either platform fails, the publish job does not run. Existing published releases are never overwritten. Workflows are serialized; increase both version values for each new release. Release notes list commits since the previous published release, including changes from earlier unsuccessful pushes.
 
@@ -44,7 +44,7 @@ Keep the five existing secrets for Android and the shared upstream:
 | `RPD_RELEASE_STORE_PASSWORD` | Production keystore password |
 | `RPD_RELEASE_KEY_PASSWORD` | Production key password |
 
-The workflow needs no iOS signing secrets. It publishes `distributor-ramaputra-<version>-unsigned.ipa`, which requires signing before installation on an iPhone. Existing iOS secrets are ignored by this workflow.
+The workflow needs no iOS signing secrets. It publishes `distributor-ramaputra.ipa`, which requires signing before installation on an iPhone. Existing iOS secrets are ignored by this workflow.
 
 ### Optional signed iOS builds
 

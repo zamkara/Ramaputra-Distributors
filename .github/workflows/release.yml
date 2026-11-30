@@ -190,10 +190,8 @@ jobs:
           test -s release/app-release.apk
           test -s release/app-unsigned.ipa
           test -s release/dSYMs.zip
-          mv release/app-release.apk "release/distributor-ramaputra-$VERSION_NAME.apk"
-          mv release/app-unsigned.ipa "release/distributor-ramaputra-$VERSION_NAME-unsigned.ipa"
-          mv release/dSYMs.zip "release/distributor-ramaputra-$VERSION_NAME-dSYMs.zip"
-          (cd release && sha256sum ./*.apk ./*.ipa ./*-dSYMs.zip > SHA256SUMS)
+          mv release/app-release.apk release/distributor-ramaputra.apk
+          mv release/app-unsigned.ipa release/distributor-ramaputra.ipa
       - name: Collect changes since the previous release
         run: |
           set -euo pipefail
@@ -220,7 +218,5 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Distributor Ramaputra $VERSION_NAME ($VERSION_CODE)" \
             --notes-file "$RUNNER_TEMP/changelog.md" \
-            "release/distributor-ramaputra-$VERSION_NAME.apk" \
-            "release/distributor-ramaputra-$VERSION_NAME-unsigned.ipa" \
-            "release/distributor-ramaputra-$VERSION_NAME-dSYMs.zip" \
-            release/SHA256SUMS
+            release/distributor-ramaputra.apk \
+            release/distributor-ramaputra.ipa
