@@ -18,7 +18,10 @@ cleanup() {
 trap cleanup EXIT
 printf '%s' "$RPD_IOS_CERTIFICATE_BASE64" | base64 --decode > "$work/cert.p12"
 printf '%s' "$RPD_IOS_PROFILE_BASE64" | base64 --decode > "$work/profile.mobileprovision"
-security cms -D -i "$work/profile.mobileprovision" > "$work/profile.plist"
+if ! security cms -D -i "$work/profile.mobileprovision" > "$work/profile.plist" 2>"$work/profile-error"; then
+    echo "::error::RPD_IOS_PROFILE_BASE64 is not a decodable Apple provisioning profile. Encode the original .mobileprovision file; placeholder values cannot sign an iOS release." >&2
+    exit 1
+fi
 export RPD_IOS_BUNDLE_ID=${RPD_IOS_BUNDLE_ID:-id.co.ramaputra.dms}
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
