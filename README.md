@@ -8,6 +8,18 @@ Small Android and iOS shells for the DMS website. Android uses the platform WebV
   <img src="assets/preview_light.png" alt="Distributor Ramaputra app preview" width="320">
 </picture>
 
+## Notifications
+
+One native way on both systems: the app asks the system for permission itself when it opens; turning notifications off is the phone's own setting. Once someone is signed in, the website (`app/composables/usePush.ts` in the web repo) connects through `window.NativePush` and registers the phone with the backend (`docs/notifications/FE_GUIDE_PUSH.md` there). No Firebase and no third-party dependency.
+
+| | Android | iOS |
+|---|---|---|
+| Delivery | a `JobScheduler` job fetches `/api/backend/device/notifications` with a read-only device token | Apple Push Notification service, sent by the backend |
+| Speed | every 15 minutes at the soonest; the system may delay it further | near immediate |
+| Needs | nothing extra | `RPD_IOS_PUSH=1`, a paid Apple team, an App ID and profile with Push Notifications, and the backend's `APNS_*` |
+
+The Android shell never uses the WebView's session for fetching. Signing out clears its token and notifications. The published unsigned IPA has no push: without `RPD_IOS_PUSH=1` the iOS app asks nothing and behaves as before.
+
 ## Production release
 
 A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:

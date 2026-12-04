@@ -43,12 +43,15 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class MainActivity extends Activity {
     private static final String HOME = BuildConfig.HOME;
     private static final String HOST = BuildConfig.HOST;
     private static final int REQ_FILE = 1;
     private static final int REQ_GEO = 2;
+    private static final int REQ_PUSH = 3;
     private static final String OFFLINE_HTML =
             "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             + "<style>:root{color-scheme:light dark;--bg:#fff;--fg:#171717;--btn-bg:#171717;--btn-fg:#fff}"
@@ -70,6 +73,9 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private String geoOrigin;
     private GeolocationPermissions.Callback geoCallback;
+    /** The page's connect calls waiting for the system's permission dialog. */
+    private final List<Long> pushWaiting = new ArrayList<>();
+    private boolean pushPrompting;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override public void onCreate(Bundle state) {
@@ -122,6 +128,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         webView.addJavascriptInterface(new SystemBarsBridge(), "AndroidSystemBars");
         webView.addJavascriptInterface(new DownloadBridge(), "AndroidDownload");
+        webView.addJavascriptInterface(new PushBridge(), "NativePush");
         try (InputStream input = getAssets().open("system-bars.js")) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] chunk = new byte[4096];
@@ -233,7 +240,10 @@ public final class MainActivity extends Activity {
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
             dm.enqueue(req);
         });
-        if (state == null || webView.restoreState(state) == null) webView.loadUrl(HOME);
+        String tapped = state == null ? Push.page(getIntent()) : null;
+        if (tapped != null) webView.loadUrl(tapped);
+        else if (state == null || webView.restoreState(state) == null) webView.loadUrl(HOME);
+        askForNotifications();
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -256,7 +266,20 @@ public final class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
     }
 
+    /** A notification tapped while the app is running (singleTop). */
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String tapped = Push.page(intent);
+        if (tapped != null && webView != null) webView.loadUrl(tapped);
+    }
+
     @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
+        if (req == REQ_PUSH) {
+            pushPrompting = false;
+            for (long request : pushWaiting) answerPush(request);
+            pushWaiting.clear();
+            return;
+        }
         if (req == REQ_GEO && geoCallback != null) {
             geoCallback.invoke(geoOrigin, hasLocationPermission(), false);
             geoOrigin = null;
@@ -268,6 +291,12 @@ public final class MainActivity extends Activity {
 
     private boolean isFirstParty(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && HOST.equals(uri.getHost());
+    }
+
+    /** Whether a bridge's message comes while the website itself is shown. */
+    private boolean onWebsite() {
+        String url = webView == null ? null : webView.getUrl();
+        return url != null && isFirstParty(Uri.parse(url));
     }
 
     private void injectBarScript(WebView view, String url) {
@@ -312,9 +341,7 @@ public final class MainActivity extends Activity {
     private final class SystemBarsBridge {
         @JavascriptInterface public void postMessage(String message) {
             runOnUiThread(() -> {
-                if (webView == null) return;
-                String currentUrl = webView.getUrl();
-                if (currentUrl == null || !isFirstParty(Uri.parse(currentUrl))) return;
+                if (!onWebsite()) return;
                 try {
                     JSONObject colors = new JSONObject(message);
                     statusColor = Color.parseColor(colors.getString("status"));
@@ -330,11 +357,66 @@ public final class MainActivity extends Activity {
     private final class DownloadBridge {
         @JavascriptInterface public void save(String dataUrl, String fileName, String mimeType) {
             runOnUiThread(() -> {
-                if (webView == null) return;
-                String currentUrl = webView.getUrl();
-                if (currentUrl == null || !isFirstParty(Uri.parse(currentUrl))) return;
+                if (!onWebsite()) return;
                 saveDataUrl(dataUrl, fileName, mimeType);
             });
+        }
+    }
+
+    /** The system's own permission dialog, once, as soon as the app opens (Android 13 and later). */
+    private void askForNotifications() {
+        Push.createChannel(this);
+        if (Build.VERSION.SDK_INT < 33 || Push.asked(this)
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        Push.markAsked(this);
+        pushPrompting = true;
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PUSH);
+    }
+
+    /** The website's side (its app/composables/usePush.ts): connect once signed in, keep the device token, disconnect. */
+    private final class PushBridge {
+        @JavascriptInterface public void postMessage(String message) {
+            runOnUiThread(() -> {
+                if (!onWebsite()) return;
+                try {
+                    handlePush(new JSONObject(message));
+                } catch (Exception ignored) {
+                    // An unreadable message asks for nothing.
+                }
+            });
+        }
+    }
+
+    private void handlePush(JSONObject message) throws org.json.JSONException {
+        switch (message.getString("action")) {
+            case "connect":
+                if (pushPrompting) pushWaiting.add(message.getLong("request"));
+                else answerPush(message.getLong("request"));
+                break;
+            case "save":
+                Push.save(this, message.getLong("account"), message.getString("token"), message.getLong("latestId"));
+                break;
+            case "disconnect":
+                Push.clear(this);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void answerPush(long request) {
+        if (webView == null) return;
+        try {
+            JSONObject answer = new JSONObject()
+                    .put("request", request)
+                    .put("permission", Push.allowed(this) ? "granted" : "denied")
+                    .put("installationId", Push.installationId(this));
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('rpd-push',{detail:" + answer + "}))", null);
+        } catch (org.json.JSONException ignored) {
+            // These values always serialise.
         }
     }
 
@@ -411,6 +493,7 @@ public final class MainActivity extends Activity {
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidSystemBars");
             webView.removeJavascriptInterface("AndroidDownload");
+            webView.removeJavascriptInterface("NativePush");
             webView.destroy();
             webView = null;
         }

@@ -73,6 +73,14 @@ info = {
     "NSCameraUsageDescription": "The camera is used when you choose to capture an attachment.",
     "NSMicrophoneUsageDescription": "The microphone is used when you choose to record an attachment.",
 }
+# Push needs a paid Apple team and a profile with the Push Notifications capability, so it is opt-in: without it the
+# app asks nothing and builds (also unsigned) as before.
+push = os.environ.get("RPD_IOS_PUSH") == "1"
+development = os.environ.get("RPD_IOS_DEVELOPMENT_PROJECT") == "1"
+if push:
+    info["RPDPushEnvironment"] = "sandbox" if development else "production"
+    with (work / "RPD.entitlements").open("wb") as stream:
+        plistlib.dump({"aps-environment": "development" if development else "production"}, stream)
 with (work / "Info.plist").open("wb") as stream:
     plistlib.dump(info, stream)
 with (work / "PrivacyInfo.xcprivacy").open("wb") as stream:
@@ -250,6 +258,8 @@ add(15, "XCBuildConfiguration", name="Release", buildSettings={
     "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
     "CODE_SIGN_STYLE": "Automatic" if os.environ.get("RPD_IOS_DEVELOPMENT_PROJECT") == "1" else "Manual", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks",
 })
+if push:
+    objects[uid(15)]["buildSettings"]["CODE_SIGN_ENTITLEMENTS"] = "RPD.entitlements"
 for n, source in [(16, 10), (17, 11), (18, 12), (19, 13)]:
     add(n, "PBXBuildFile", fileRef=ref(source))
 project = work / "RPD.xcodeproj"

@@ -39,12 +39,20 @@ final class BuildConfig {
 }
 EOF
 
-"$sdk_tools/aapt2" compile --dir "$root/res" -o "$tmp/res.zip"
+# The status bar icon is the launcher's mark cropped to its own bounds, so the path lives in one file.
+cp -r "$root/res" "$tmp/res"
+sed -e 's/android:width="108dp"/android:width="24dp"/' -e 's/android:height="108dp"/android:height="24dp"/' \
+    -e 's/android:viewportWidth="108"/android:viewportWidth="44"/' -e 's/android:viewportHeight="108"/android:viewportHeight="44"/' \
+    -e 's/android:translateX="35.57"/android:translateX="3.57"/' -e 's/android:translateY="36.63"/android:translateY="4.63"/' \
+    "$root/res/drawable/ic_launcher_foreground.xml" > "$tmp/res/drawable/ic_notification.xml"
+grep -q 'android:viewportWidth="44"' "$tmp/res/drawable/ic_notification.xml" && grep -q 'android:translateX="3.57"' "$tmp/res/drawable/ic_notification.xml" \
+    || { echo "ic_launcher_foreground.xml changed shape: update the notification icon step." >&2; exit 1; }
+"$sdk_tools/aapt2" compile --dir "$tmp/res" -o "$tmp/res.zip"
 "$sdk_tools/aapt2" link -o "$tmp/base.apk" --manifest "$root/AndroidManifest.xml" \
     -I "$jar" --min-sdk-version 26 --target-sdk-version 37 \
     --version-code "$version_code" --version-name "$version_name" "$tmp/res.zip"
 javac -g:none --release 17 -cp "$jar" -d "$tmp/classes" \
-    "$tmp/src/BuildConfig.java" "$root/src/MainActivity.java"
+    "$tmp/src/BuildConfig.java" "$root"/src/*.java
 "$sdk_tools/d8" --release --min-api 26 --lib "$jar" --output "$tmp/dex" \
     "$tmp/classes/id/co/ramaputra/dms/"*.class
 cp "$tmp/dex/classes.dex" "$tmp/package/"
