@@ -69,9 +69,11 @@
         getComputedStyle(nav).visibility !== 'hidden';
       // The sign-in pages read the color they show, as any page: on a phone their card fills the screen
       // (--surface-base); wider, the card sits on the page's --surface-gray-1 (dmsx-fe AuthCard, 2026-11-23).
+      // The very edge, as the navigation bar reads the other one: a few pixels further down a control can start
+      // (the search page's box, 12px from the top) and the bar would take its color.
       const status = profile
         ? token('--surface-gray-1') || base
-        : visibleColor(Math.min(12, innerHeight - 1)) || base;
+        : visibleColor(Math.min(1, innerHeight - 1)) || base;
       const navigation = hasNav
         ? rgb(getComputedStyle(nav).backgroundColor) || token('--surface-elevation-2') || base
         : profile ? token('--surface-gray-1') || base
