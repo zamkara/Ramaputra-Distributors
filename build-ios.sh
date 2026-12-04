@@ -26,6 +26,7 @@ mkdir -p "$output"
 work=$(mktemp -d /tmp/rpd-ios.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export RPD_IOS_DEVELOPMENT_PROJECT=0
+export RPD_IOS_PUSH=${RPD_IOS_PUSH:-0}
 if [[ "$mode" == device ]]; then
     export RPD_IOS_DEVELOPMENT_PROJECT=1
 fi
@@ -35,6 +36,7 @@ if [[ "$mode" == device ]]; then
     for item in App.swift system-bars.js Info.plist PrivacyInfo.xcprivacy Assets.xcassets RPD.xcodeproj; do
         ditto "$work/$item" "$device_project/$item"
     done
+    if [[ "$RPD_IOS_PUSH" == 1 ]]; then ditto "$work/RPD.entitlements" "$device_project/RPD.entitlements"; fi
     echo "Development project: $device_project/RPD.xcodeproj"
     echo "In Xcode, select your Apple team and connected iPhone, then Run."
     if ! open "$device_project/RPD.xcodeproj"; then

@@ -163,5 +163,41 @@ class LaunchResourceTests(unittest.TestCase):
             self.assertIn("CommandLine.arguments[2]", (output / "icon.swift").read_text())
 
 
+class PushBuildTests(unittest.TestCase):
+    def prepare(self, folder, **extra):
+        env = dict(RPD_UPSTREAM_URL="https://example.com", RPD_IOS_BUNDLE_ID="id.co.ramaputra.dms",
+                   RPD_VERSION_NAME="1.2.3", RPD_VERSION_CODE="12", **extra)
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            sys, "argv", ["prepare.py", str(ROOT), folder]
+        ), mock.patch("subprocess.run"):
+            runpy.run_path(str(ROOT / "ios/prepare.py"))
+        output = Path(folder)
+        info = plistlib.loads((output / "Info.plist").read_bytes())
+        project = (output / "RPD.xcodeproj/project.pbxproj").read_bytes()
+        return output, info, project
+
+    def test_push_is_off_unless_asked_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output, info, project = self.prepare(folder)
+            self.assertNotIn("RPDPushEnvironment", info)
+            self.assertFalse((output / "RPD.entitlements").exists())
+            self.assertNotIn(b"CODE_SIGN_ENTITLEMENTS", project)
+
+    def test_push_build_carries_the_matching_environment(self):
+        for development, environment, entitlement in [("0", "production", "production"), ("1", "sandbox", "development")]:
+            with self.subTest(development=development), tempfile.TemporaryDirectory() as folder:
+                output, info, project = self.prepare(folder, RPD_IOS_PUSH="1", RPD_IOS_DEVELOPMENT_PROJECT=development)
+                self.assertEqual(info["RPDPushEnvironment"], environment)
+                self.assertEqual(plistlib.loads((output / "RPD.entitlements").read_bytes()), {"aps-environment": entitlement})
+                self.assertIn(b"CODE_SIGN_ENTITLEMENTS", project)
+
+    def test_android_notification_permissions_are_declared(self):
+        manifest = ET.parse(ROOT / "AndroidManifest.xml").getroot()
+        name = "{http://schemas.android.com/apk/res/android}name"
+        declared = {entry.get(name) for entry in manifest.findall("uses-permission")}
+        for permission in ["POST_NOTIFICATIONS", "ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"]:
+            self.assertIn("android.permission." + permission, declared)
+
+
 if __name__ == "__main__":
     unittest.main()

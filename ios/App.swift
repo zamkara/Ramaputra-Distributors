@@ -1,8 +1,94 @@
 import UIKit
+import UserNotifications
 import WebKit
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {}
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        if PushCenter.shared.environment != nil {
+            // The delegate has to be set before launch finishes; the system's own permission dialog follows.
+            UNUserNotificationCenter.current().delegate = PushCenter.shared
+            PushCenter.shared.connect {}
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushCenter.shared.registered(deviceToken.map { String(format: "%02x", $0) }.joined())
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        PushCenter.shared.registered(nil)
+    }
+}
+
+/// Notifications from Apple's push service, only in builds signed for it (RPD_IOS_PUSH=1). The system asks the person;
+/// the page registers the phone for whoever is signed in. The token stays in memory, asked afresh on every launch.
+@MainActor
+final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = PushCenter()
+
+    /// "sandbox" or "production"; nil when this build has no push.
+    let environment = Bundle.main.object(forInfoDictionaryKey: "RPDPushEnvironment") as? String
+    private(set) var granted = false
+    private(set) var token: String?
+    private var waiting: [@MainActor @Sendable () -> Void] = []
+    private var tappedPage: String?
+    weak var web: WebController?
+
+    func connect(_ done: @escaping @MainActor @Sendable () -> Void) {
+        // Prompts the first time only; later calls answer what the person chose.
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            Task { @MainActor in
+                let center = PushCenter.shared
+                center.granted = granted
+                guard granted, center.token == nil else { return done() }
+                center.waiting.append(done)
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+    }
+
+    func registered(_ token: String?) {
+        self.token = token
+        let answers = waiting
+        waiting = []
+        answers.forEach { $0() }
+    }
+
+    func disconnect() {
+        token = nil
+        UIApplication.shared.unregisterForRemoteNotifications()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    /// The page of a notification tapped before the web view existed.
+    func takeTappedPage() -> String? {
+        defer { tappedPage = nil }
+        return tappedPage
+    }
+
+    private func open(type: String, id: Int64) {
+        let known = type.range(of: "^[a-z_]{1,50}$", options: .regularExpression) != nil ? type : "none"
+        let page = "/notification-log?open_type=\(known)&open_id=\(max(0, id))"
+        if let web { web.open(page) } else { tappedPage = page }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let type = info["reference_type"] as? String ?? ""
+        let id = (info["reference_id"] as? NSNumber)?.int64Value ?? 0
+        Task { @MainActor in PushCenter.shared.open(type: type, id: id) }
+        completionHandler()
+    }
+}
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -28,6 +114,14 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
             content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
                                                forMainFrameOnly: true, in: .defaultClient))
         }
+        if PushCenter.shared.environment != nil {
+            // The page's side of notifications, named as on Android. It lives in the page's own world; every message is
+            // checked for the website's origin.
+            content.add(PushHandler(self), contentWorld: .page, name: "push")
+            content.addUserScript(WKUserScript(
+                source: "window.NativePush = { postMessage: value => window.webkit.messageHandlers.push.postMessage(value) };",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
         return WKWebView(frame: .zero, configuration: config)
     }()
 
@@ -40,6 +134,16 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
             owner?.applyColors(message)
         }
     }
+    private final class PushHandler: NSObject, WKScriptMessageHandler {
+        weak var owner: WebController?
+
+        init(_ owner: WebController) { self.owner = owner }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            owner?.handlePush(message)
+        }
+    }
+
     private var downloads: [ObjectIdentifier: URL] = [:]
     private var lightStatus = false
     private let bottom = UIView()
@@ -91,12 +195,51 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
-        webView.load(URLRequest(url: origin))
+        PushCenter.shared.web = self
+        if let page = PushCenter.shared.takeTappedPage() { open(page) }
+        else { webView.load(URLRequest(url: origin)) }
+    }
+
+    /// A page of the website, by its path.
+    func open(_ path: String) {
+        guard let url = URL(string: path, relativeTo: origin)?.absoluteURL, isFirstParty(url) else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    private func handlePush(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, isFirstParty(message.frameInfo.securityOrigin),
+              let text = message.body as? String,
+              let body = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let action = body["action"] as? String else { return }
+        switch action {
+        case "connect":
+            guard let request = (body["request"] as? NSNumber)?.int64Value else { return }
+            PushCenter.shared.connect { [weak self] in self?.answerPush(request) }
+        case "disconnect":
+            PushCenter.shared.disconnect()
+        default:
+            break
+        }
+    }
+
+    private func answerPush(_ request: Int64) {
+        var answer: [String: Any] = ["request": request, "permission": PushCenter.shared.granted ? "granted" : "denied"]
+        if let token = PushCenter.shared.token, let environment = PushCenter.shared.environment {
+            answer["deviceToken"] = token
+            answer["environment"] = environment
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: answer),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('rpd-push',{detail:\(json)}))", completionHandler: nil)
     }
 
     @objc private func reload() {
         if webView.url == nil { webView.load(URLRequest(url: origin)) }
         else { webView.reload() }
+    }
+
+    private func isFirstParty(_ source: WKSecurityOrigin) -> Bool {
+        source.protocol == "https" && source.host == origin.host && (source.port == 0 ? 443 : source.port) == (origin.port ?? 443)
     }
 
     private func isFirstParty(_ url: URL) -> Bool {
@@ -105,9 +248,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        let source = action.sourceFrame.securityOrigin
-        let trustedBlob = url.scheme == "blob" && source.protocol == "https"
-            && source.host == origin.host && (source.port == 0 ? 443 : source.port) == (origin.port ?? 443)
+        let trustedBlob = url.scheme == "blob" && isFirstParty(action.sourceFrame.securityOrigin)
         if isFirstParty(url) || trustedBlob {
             if action.shouldPerformDownload { return .download }
             if action.targetFrame == nil {
@@ -143,9 +284,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
     }
 
     private func applyColors(_ message: WKScriptMessage) {
-        let source = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, source.protocol == "https", source.host == origin.host,
-              (source.port == 0 ? 443 : source.port) == (origin.port ?? 443),
+        guard message.frameInfo.isMainFrame, isFirstParty(message.frameInfo.securityOrigin),
               let colors = message.body as? [String: String],
               let top = color(colors["status"]), let bottom = color(colors["navigation"]) else { return }
         if launchMark.superview != nil {
