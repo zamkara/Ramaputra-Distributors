@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -130,6 +131,7 @@ public final class MainActivity extends Activity {
         webView.addJavascriptInterface(new SystemBarsBridge(), "AndroidSystemBars");
         webView.addJavascriptInterface(new DownloadBridge(), "AndroidDownload");
         webView.addJavascriptInterface(new PushBridge(), "NativePush");
+        webView.addJavascriptInterface(new ShareBridge(), "NativeShare");
         try (InputStream input = getAssets().open("system-bars.js")) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] chunk = new byte[4096];
@@ -382,6 +384,26 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** The website's share: the WebView has no navigator.share, so the system's own share sheet. */
+    private final class ShareBridge {
+        @JavascriptInterface public void postMessage(String message) {
+            runOnUiThread(() -> {
+                if (!onWebsite()) return;
+                try {
+                    JSONObject shared = new JSONObject(message);
+                    String title = shared.getString("title");
+                    Intent send = new Intent(Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, title)
+                            .putExtra(Intent.EXTRA_TEXT, title + "\n" + shared.getString("url"));
+                    startActivity(Intent.createChooser(send, null));
+                } catch (Exception ignored) {
+                    // An unreadable message, or no app to share with.
+                }
+            });
+        }
+    }
+
     /** The system's own permission dialog, once, as soon as the app opens (Android 13 and later). */
     private void askForNotifications() {
         Push.createChannel(this);
@@ -420,6 +442,16 @@ public final class MainActivity extends Activity {
             case "disconnect":
                 Push.clear(this);
                 break;
+            case "status":
+                answerPush(message.getLong("request"));
+                break;
+            case "settings":
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                break;
+            case "test":
+                Push.test(this, message.getString("title"), message.getString("body"));
+                break;
             default:
                 break;
         }
@@ -431,7 +463,9 @@ public final class MainActivity extends Activity {
             JSONObject answer = new JSONObject()
                     .put("request", request)
                     .put("permission", Push.allowed(this) ? "granted" : "denied")
-                    .put("installationId", Push.installationId(this));
+                    .put("installationId", Push.installationId(this))
+                    // This app answers "status", "settings" and "test" (an older one answers none of them).
+                    .put("tools", true);
             webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('rpd-push',{detail:" + answer + "}))", null);
         } catch (org.json.JSONException ignored) {
@@ -513,6 +547,7 @@ public final class MainActivity extends Activity {
             webView.removeJavascriptInterface("AndroidSystemBars");
             webView.removeJavascriptInterface("AndroidDownload");
             webView.removeJavascriptInterface("NativePush");
+            webView.removeJavascriptInterface("NativeShare");
             webView.destroy();
             webView = null;
         }

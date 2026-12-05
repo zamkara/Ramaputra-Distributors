@@ -50,6 +50,26 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// What the person allows now, without asking.
+    func check(_ done: @escaping @MainActor @Sendable () -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let granted = settings.authorizationStatus == .authorized
+            Task { @MainActor in
+                PushCenter.shared.granted = granted
+                done()
+            }
+        }
+    }
+
+    /// A notification the person asked for from the page, to see that notifications reach them.
+    func test(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "test", content: content, trigger: nil))
+    }
+
     func registered(_ token: String?) {
         self.token = token
         let answers = waiting
@@ -217,13 +237,23 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
             PushCenter.shared.connect { [weak self] in self?.answerPush(request) }
         case "disconnect":
             PushCenter.shared.disconnect()
+        case "status":
+            guard let request = (body["request"] as? NSNumber)?.int64Value else { return }
+            PushCenter.shared.check { [weak self] in self?.answerPush(request) }
+        case "settings":
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        case "test":
+            guard let title = body["title"] as? String, let text = body["body"] as? String else { return }
+            PushCenter.shared.test(title: title, body: text)
         default:
             break
         }
     }
 
     private func answerPush(_ request: Int64) {
-        var answer: [String: Any] = ["request": request, "permission": PushCenter.shared.granted ? "granted" : "denied"]
+        // "tools": this app answers "status", "settings" and "test" (an older one answers none of them).
+        var answer: [String: Any] = ["request": request, "permission": PushCenter.shared.granted ? "granted" : "denied", "tools": true]
         if let token = PushCenter.shared.token, let environment = PushCenter.shared.environment {
             answer["deviceToken"] = token
             answer["environment"] = environment

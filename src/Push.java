@@ -193,6 +193,23 @@ final class Push {
                 .build());
     }
 
+    /** A notification the person asked for from the page, to see that notifications reach them. */
+    static void test(Context context, String title, String body) {
+        createChannel(context);
+        Intent open = new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        int icon = context.getResources().getIdentifier("ic_notification", "drawable", context.getPackageName());
+        // Id 0: the backend's notification ids start at 1.
+        context.getSystemService(NotificationManager.class).notify(0, new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .build());
+    }
+
     /** The website's page for a tapped notification; null when the intent is not one. */
     static String page(Intent intent) {
         if (intent == null || !intent.hasExtra(EXTRA_TYPE)) return null;
