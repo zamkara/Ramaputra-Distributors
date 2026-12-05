@@ -12,7 +12,7 @@ Small Android and iOS shells for the DMS website. Android uses the platform WebV
 
 One native way on both systems: the app asks the system for permission itself when it opens; turning notifications off is the phone's own setting. Once someone is signed in, the website (`app/composables/usePush.ts` in the web repo) connects through `window.NativePush` and registers the phone with the backend (`docs/notifications/FE_GUIDE_PUSH.md` there). No Firebase and no third-party dependency.
 
-Through the same bridge the website's settings read whether notifications are allowed (`status`), open the system's notification settings where the tone is chosen (`settings`) and show a test notification (`test`). Android also gives the website its share sheet (`window.NativeShare`), which the WebView lacks.
+Through the same bridge the website's settings read whether notifications are allowed (`status`), open the system's notification settings where the tone is chosen (`settings`) and show a test notification (`test`). Android also reports its battery limit and unused-app pausing, and opens its settings page (`app`). Android also gives the website its share sheet (`window.NativeShare`), which the WebView lacks.
 
 | | Android | iOS |
 |---|---|---|

@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
@@ -452,6 +453,11 @@ public final class MainActivity extends Activity {
             case "test":
                 Push.test(this, message.getString("title"), message.getString("body"));
                 break;
+            case "app":
+                // The app's own settings page: unused-app pausing and battery use are both there.
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null)));
+                break;
             default:
                 break;
         }
@@ -467,7 +473,13 @@ public final class MainActivity extends Activity {
                     // This app answers "status", "settings" and "test" (an older one answers none of them).
                     .put("tools", true)
                     // A WebView page cannot ask whether the location is allowed.
-                    .put("location", hasLocationPermission() ? "granted" : "prompt");
+                    .put("location", hasLocationPermission() ? "granted" : "prompt")
+                    // What lets the periodic notification check run: no battery limit, and no pausing while unused.
+                    .put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())
+                            ? "free" : "limited");
+            if (Build.VERSION.SDK_INT >= 30) {
+                answer.put("pause", getPackageManager().isAutoRevokeWhitelisted() ? "off" : "on");
+            }
             webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('rpd-push',{detail:" + answer + "}))", null);
         } catch (org.json.JSONException ignored) {
