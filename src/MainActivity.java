@@ -465,7 +465,9 @@ public final class MainActivity extends Activity {
                     .put("permission", Push.allowed(this) ? "granted" : "denied")
                     .put("installationId", Push.installationId(this))
                     // This app answers "status", "settings" and "test" (an older one answers none of them).
-                    .put("tools", true);
+                    .put("tools", true)
+                    // A WebView page cannot ask whether the location is allowed.
+                    .put("location", hasLocationPermission() ? "granted" : "prompt");
             webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('rpd-push',{detail:" + answer + "}))", null);
         } catch (org.json.JSONException ignored) {
