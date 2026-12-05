@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -185,7 +186,11 @@ public final class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
                 try {
-                    startActivityForResult(params.createIntent(), REQ_FILE);
+                    Intent pick = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    startActivityForResult(pick, REQ_FILE);
                     return true;
                 } catch (ActivityNotFoundException ignored) {
                     fileCallback = null;
@@ -259,11 +264,25 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_FILE && fileCallback != null) {
-            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            fileCallback.onReceiveValue(pickedFiles(res, data));
             fileCallback = null;
             return;
         }
         super.onActivityResult(req, res, data);
+    }
+
+    /**
+     * The files the picker answered. An input that takes several gets them in the clip data, which
+     * parseResult does not read: without this it receives nothing.
+     */
+    private static Uri[] pickedFiles(int res, Intent data) {
+        ClipData clip = res == RESULT_OK && data != null ? data.getClipData() : null;
+        if (clip == null || clip.getItemCount() == 0) {
+            return WebChromeClient.FileChooserParams.parseResult(res, data);
+        }
+        Uri[] files = new Uri[clip.getItemCount()];
+        for (int i = 0; i < files.length; i++) files[i] = clip.getItemAt(i).getUri();
+        return files;
     }
 
     /** A notification tapped while the app is running (singleTop). */
