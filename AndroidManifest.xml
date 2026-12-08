@@ -24,6 +24,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- RPD_IN_APP_URLS: build-android.sh puts the app-link filter here (in-app-urls.py) -->
         </activity>
         <service
             android:name=".PushJob"

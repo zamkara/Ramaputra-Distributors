@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (isFirstParty(uri)) return false;
+                if (isFirstParty(uri) || isInApp(uri)) return false;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (ActivityNotFoundException ignored) {
@@ -248,7 +248,7 @@ public final class MainActivity extends Activity {
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
             dm.enqueue(req);
         });
-        String tapped = state == null ? Push.page(getIntent()) : null;
+        String tapped = state == null ? opened(getIntent()) : null;
         if (tapped != null) webView.loadUrl(tapped);
         else if (state == null || webView.restoreState(state) == null) webView.loadUrl(HOME);
         askForNotifications();
@@ -288,10 +288,10 @@ public final class MainActivity extends Activity {
         return files;
     }
 
-    /** A notification tapped while the app is running (singleTop). */
+    /** A notification tapped, or a link opened, while the app is running (singleTop). */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        String tapped = Push.page(intent);
+        String tapped = opened(intent);
         if (tapped != null && webView != null) webView.loadUrl(tapped);
     }
 
@@ -313,6 +313,30 @@ public final class MainActivity extends Activity {
 
     private boolean isFirstParty(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && HOST.equals(uri.getHost());
+    }
+
+    /**
+     * An address opened in the app, not the browser (RPD_IN_APP_URLS, such as the HRMS sign-in): its host, and its
+     * path or one below it. The website's bridges stay the website's (onWebsite).
+     */
+    private static boolean isInApp(Uri uri) {
+        if (uri == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() != -1) return false;
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        for (String entry : BuildConfig.IN_APP) {
+            int slash = entry.indexOf('/');
+            String host = slash < 0 ? entry : entry.substring(0, slash);
+            String prefix = slash < 0 ? "" : entry.substring(slash);
+            if (host.equals(uri.getHost()) && (prefix.isEmpty() || path.equals(prefix) || path.startsWith(prefix + "/"))) return true;
+        }
+        return false;
+    }
+
+    /** The page an intent opens: a tapped notification's, or a link to the website or an in-app address. */
+    private String opened(Intent intent) {
+        String tapped = Push.page(intent);
+        if (tapped != null) return tapped;
+        Uri link = intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) ? null : intent.getData();
+        return link != null && (isFirstParty(link) || isInApp(link)) ? link.toString() : null;
     }
 
     /** Whether a bridge's message comes while the website itself is shown. */

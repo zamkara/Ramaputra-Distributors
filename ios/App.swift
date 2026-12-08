@@ -176,6 +176,8 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
         }
         return url
     }()
+    /// The addresses opened in the app, not the browser (RPD_IN_APP_URLS, such as the HRMS sign-in): host and path prefix.
+    private let inApp: [URL] = ((Bundle.main.object(forInfoDictionaryKey: "RPDInAppURLs") as? [String]) ?? []).compactMap(URL.init(string:))
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         launchMark.superview != nil ? .default : (lightStatus ? .lightContent : .darkContent)
@@ -276,8 +278,24 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
         url.scheme == "https" && url.host == origin.host && (url.port ?? 443) == (origin.port ?? 443)
     }
 
+    /// An in-app address: its host, and its path or one below it. The website's bridges stay the website's.
+    private func isInApp(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.port == nil, let host = url.host else { return false }
+        return inApp.contains { entry in
+            let prefix = entry.path
+            return entry.host == host && (prefix.isEmpty || url.path == prefix || url.path.hasPrefix(prefix + "/"))
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
+        if isInApp(url) {
+            if action.targetFrame == nil {
+                webView.load(action.request)
+                return .cancel
+            }
+            return .allow
+        }
         let trustedBlob = url.scheme == "blob" && isFirstParty(action.sourceFrame.securityOrigin)
         if isFirstParty(url) || trustedBlob {
             if action.shouldPerformDownload { return .download }

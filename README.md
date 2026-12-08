@@ -57,6 +57,7 @@ Keep the five existing secrets for Android and the shared upstream:
 | `RPD_RELEASE_KEY_ALIAS` | Alias in that production keystore |
 | `RPD_RELEASE_STORE_PASSWORD` | Production keystore password |
 | `RPD_RELEASE_KEY_PASSWORD` | Production key password |
+| `RPD_IN_APP_URLS` | Optional. HTTPS addresses the app opens itself instead of the browser, comma- or newline-separated, such as `https://hrm-dev.ramaputra.co.id/idp` (the HRMS sign-in). A path covers itself and what is below it. Android also registers them as app links; iOS keeps them in the app only (Universal Links need a signed build with Associated Domains). |
 
 The workflow needs no iOS signing secrets. It publishes `distributor-ramaputra.ipa`, which requires signing before installation on an iPhone. Existing iOS secrets are ignored by this workflow.
 

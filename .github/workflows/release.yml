@@ -33,6 +33,7 @@ jobs:
       - name: Check production configuration
         env:
           RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
           RPD_RELEASE_KEYSTORE_BASE64: ${{ secrets.RPD_RELEASE_KEYSTORE_BASE64 }}
           RPD_RELEASE_KEY_ALIAS: ${{ secrets.RPD_RELEASE_KEY_ALIAS }}
           RPD_RELEASE_STORE_PASSWORD: ${{ secrets.RPD_RELEASE_STORE_PASSWORD }}
@@ -58,6 +59,7 @@ jobs:
               raise SystemExit("RPD_UPSTREAM_URL must be an HTTPS origin.")
           url.port
           PY
+          python3 in-app-urls.py check
       - name: Read shared version and reject existing tags
         id: version
         run: |
@@ -112,6 +114,7 @@ jobs:
       - name: Build and verify signed APK
         env:
           RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
           RPD_RELEASE_KEYSTORE_BASE64: ${{ secrets.RPD_RELEASE_KEYSTORE_BASE64 }}
           RPD_RELEASE_KEY_ALIAS: ${{ secrets.RPD_RELEASE_KEY_ALIAS }}
           RPD_RELEASE_STORE_PASSWORD: ${{ secrets.RPD_RELEASE_STORE_PASSWORD }}
@@ -145,6 +148,7 @@ jobs:
       - name: Build unsigned device IPA
         env:
           RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
           RPD_IOS_BUNDLE_ID: ${{ vars.RPD_IOS_BUNDLE_ID || 'id.co.ramaputra.dms' }}
         run: |
           xcodebuild -version

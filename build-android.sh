@@ -29,6 +29,8 @@ upstream_host=${upstream_home#https://}
 upstream_host=${upstream_host#http://}
 upstream_host=${upstream_host%%/*}
 upstream_host=${upstream_host%%:*}
+# The addresses opened in the app, not the browser (optional; in-app-urls.py validates them).
+in_app_java=$(python3 "$root/in-app-urls.py" java)
 mkdir -p "$tmp/src" "$tmp/classes" "$tmp/dex" "$tmp/package/assets" /tmp/rpd-dms
 cat > "$tmp/src/BuildConfig.java" <<EOF
 package id.co.ramaputra.dms;
@@ -36,8 +38,12 @@ package id.co.ramaputra.dms;
 final class BuildConfig {
     static final String HOME = "$upstream_home";
     static final String HOST = "$upstream_host";
+    static final String[] IN_APP = { $in_app_java };
 }
 EOF
+# Android opens these links in the app (an app link: verified where the domain serves assetlinks.json).
+manifest="$tmp/AndroidManifest.xml"
+python3 "$root/in-app-urls.py" manifest "$root/AndroidManifest.xml" > "$manifest"
 
 # The status bar icon is the launcher's mark cropped to its own bounds, so the path lives in one file.
 cp -r "$root/res" "$tmp/res"
@@ -48,7 +54,7 @@ sed -e 's/android:width="108dp"/android:width="24dp"/' -e 's/android:height="108
 grep -q 'android:viewportWidth="44"' "$tmp/res/drawable/ic_notification.xml" && grep -q 'android:translateX="3.57"' "$tmp/res/drawable/ic_notification.xml" \
     || { echo "ic_launcher_foreground.xml changed shape: update the notification icon step." >&2; exit 1; }
 "$sdk_tools/aapt2" compile --dir "$tmp/res" -o "$tmp/res.zip"
-"$sdk_tools/aapt2" link -o "$tmp/base.apk" --manifest "$root/AndroidManifest.xml" \
+"$sdk_tools/aapt2" link -o "$tmp/base.apk" --manifest "$manifest" \
     -I "$jar" --min-sdk-version 26 --target-sdk-version 37 \
     --version-code "$version_code" --version-name "$version_name" "$tmp/res.zip"
 javac -g:none --release 17 -cp "$jar" -d "$tmp/classes" \
