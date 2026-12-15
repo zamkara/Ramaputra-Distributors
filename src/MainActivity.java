@@ -48,10 +48,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public final class MainActivity extends Activity {
     private static final String HOME = BuildConfig.HOME;
     private static final String HOST = BuildConfig.HOST;
+    private static final String FAMILY = familyOf(HOST); // the apps beside the website
     private static final int REQ_FILE = 1;
     private static final int REQ_GEO = 2;
     private static final int REQ_PUSH = 3;
@@ -145,7 +147,7 @@ public final class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (isFirstParty(uri)) return false;
+                if (isFirstParty(uri) || inFamily(FAMILY, uri.getScheme(), uri.getHost(), uri.getPort())) return false;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 } catch (ActivityNotFoundException ignored) {
@@ -314,6 +316,26 @@ public final class MainActivity extends Activity {
     private boolean isFirstParty(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && HOST.equals(uri.getHost());
     }
+
+    // family:begin (tests/FamilyCheck.java runs these two as they are)
+    /**
+     * The apps beside the website (the ones its Home lists) live under the website's own domain, one label up from its
+     * host, and open in the app with none of the bridges and permissions only the website's own host has. That domain:
+     * the host less its first label; null under four labels, as dropping one could leave a public suffix and keep every
+     * site under it in the app.
+     */
+    static String familyOf(String host) {
+        int dots = 0;
+        for (int i = 0; i < host.length(); i++) if (host.charAt(i) == '.') dots++;
+        return dots >= 3 ? host.substring(host.indexOf('.') + 1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    /** Whether this page is the family's own: https on the default port, at the domain or under it. */
+    static boolean inFamily(String family, String scheme, String host, int port) {
+        return family != null && host != null && "https".equals(scheme) && (port == -1 || port == 443)
+                && (host.equals(family) || host.endsWith("." + family));
+    }
+    // family:end
 
     /** Whether a bridge's message comes while the website itself is shown. */
     private boolean onWebsite() {

@@ -198,6 +198,24 @@ class PushBuildTests(unittest.TestCase):
         for permission in ["POST_NOTIFICATIONS", "ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"]:
             self.assertIn("android.permission." + permission, declared)
 
+    def test_apps_beside_the_website_stay_in_the_app_and_only_the_website_is_trusted(self):
+        # The rule that decides what stays in the app (src/MainActivity.java), checked as a table.
+        android = (ROOT / "src/MainActivity.java").read_text()
+        rule = android.split("// family:begin", 1)[1].split("// family:end", 1)[0]
+        rule = rule.split("\n", 1)[1]  # the marker's own line
+        with tempfile.TemporaryDirectory() as out:
+            (Path(out) / "FamilyCheck.java").write_text((ROOT / "tests/FamilyCheck.java").read_text().replace("//METHODS//", rule))
+            subprocess.run(["javac", "-d", out, str(Path(out) / "FamilyCheck.java")], check=True)
+            result = subprocess.run(["java", "-cp", out, "FamilyCheck"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("family checks passed", result.stdout)
+        # Every native bridge still answers only the website's exact host, and a sibling is let through navigation only.
+        self.assertEqual(android.count("if (!onWebsite()) return;"), 4)
+        self.assertIn("if (!isFirstParty(Uri.parse(origin)))", android)
+        ios = (ROOT / "ios/App.swift").read_text()
+        self.assertIn("isFirstParty(url) || isSibling(url) || trustedBlob", ios)
+        self.assertEqual(ios.count("isFirstParty(message.frameInfo.securityOrigin)"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,10 @@ Through the same bridge the website's settings read whether notifications are al
 
 The Android shell never uses the WebView's session for fetching. Signing out clears its token and notifications. The published unsigned IPA has no push: without `RPD_IOS_PUSH=1` the iOS app asks nothing and behaves as before.
 
+## Links to other hosts
+
+Only the website's own host gets the native bridges (push, share, system bars, saving files) and the location. The apps beside it, which the backend lists on the website's Home, live under the website's domain, one label up from its host (a host `a.b.c.d` has `b.c.d`), and **open inside the app** with none of those bridges. Every other link opens in the system browser, as before. A host with fewer than four labels has no such domain, as dropping its first label could leave a public suffix. The domain is worked out from `RPD_UPSTREAM_URL` at run time, never written in the code: `familyOf` and `inFamily` in `src/MainActivity.java` on Android, `family` in `ios/App.swift` on iOS, checked as a table by `tests/FamilyCheck.java`.
+
 ## Production release
 
 A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:
@@ -52,7 +56,7 @@ Keep the five existing secrets for Android and the shared upstream:
 
 | Secret | Value |
 | --- | --- |
-| `RPD_UPSTREAM_URL` | HTTPS origin, such as `https://dmsx.ramaputra.co.id` |
+| `RPD_UPSTREAM_URL` | HTTPS origin of the website, the site's own address |
 | `RPD_RELEASE_KEYSTORE_BASE64` | Existing production Android keystore, Base64 |
 | `RPD_RELEASE_KEY_ALIAS` | Alias in that production keystore |
 | `RPD_RELEASE_STORE_PASSWORD` | Production keystore password |

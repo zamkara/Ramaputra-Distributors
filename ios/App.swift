@@ -177,6 +177,13 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
         return url
     }()
 
+    /// The domain the apps beside the website share with it: its host less the first label (nil under four labels, as
+    /// dropping one could leave a public suffix). They open in the app without the bridges. Same rule as Android's `familyOf`.
+    private lazy var family: String? = {
+        let host = (origin.host ?? "").lowercased()
+        return host.filter { $0 == "." }.count >= 3 ? String(host.drop { $0 != "." }.dropFirst()) : nil
+    }()
+
     override var preferredStatusBarStyle: UIStatusBarStyle {
         launchMark.superview != nil ? .default : (lightStatus ? .lightContent : .darkContent)
     }
@@ -276,10 +283,16 @@ final class WebController: UIViewController, WKNavigationDelegate, WKDownloadDel
         url.scheme == "https" && url.host == origin.host && (url.port ?? 443) == (origin.port ?? 443)
     }
 
+    /// An app beside the website: shown in the app, but the bridges answer only the website's own origin.
+    private func isSibling(_ url: URL) -> Bool {
+        guard let family, url.scheme == "https", (url.port ?? 443) == 443, let host = url.host else { return false }
+        return host == family || host.hasSuffix("." + family)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         let trustedBlob = url.scheme == "blob" && isFirstParty(action.sourceFrame.securityOrigin)
-        if isFirstParty(url) || trustedBlob {
+        if isFirstParty(url) || isSibling(url) || trustedBlob {
             if action.shouldPerformDownload { return .download }
             if action.targetFrame == nil {
                 webView.load(action.request)
