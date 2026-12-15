@@ -1,4 +1,5 @@
 """Prepare an isolated Xcode project using only Python's standard library."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,9 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 root, work = map(Path, sys.argv[1:])
+spec = importlib.util.spec_from_file_location("in_app_urls", root / "in-app-urls.py")
+in_app = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(in_app)
 url = os.environ["RPD_UPSTREAM_URL"]
 parsed = urlsplit(url)
 if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
@@ -53,6 +57,8 @@ info = {
     "CFBundleVersion": build,
     "LSRequiresIPhoneOS": True,
     "RPDUpstreamURL": url.rstrip("/"),
+    # The addresses opened in the app, not the browser (RPD_IN_APP_URLS; in-app-urls.py validates them).
+    "RPDInAppURLs": in_app.urls(),
     "UILaunchScreen": {
         "UIColorName": "LaunchBackground",
         "UIImageName": "LaunchMark",

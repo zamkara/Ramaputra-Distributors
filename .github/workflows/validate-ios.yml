@@ -22,8 +22,10 @@ jobs:
       - name: Build unsigned device IPA
         env:
           RPD_UPSTREAM_URL: https://example.com
+          RPD_IN_APP_URLS: https://example.org/idp
         run: bash build-ios.sh unsigned
       - name: Build unsigned simulator app
         env:
           RPD_UPSTREAM_URL: https://example.com
+          RPD_IN_APP_URLS: https://example.org/idp
         run: bash build-ios.sh simulator
