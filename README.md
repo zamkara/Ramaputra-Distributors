@@ -162,11 +162,18 @@ It is not a browser, so the system answers what a browser would ask the user for
 
 | | macOS | Windows, Linux |
 |---|---|---|
-| `status`, `connect` | notification and location permission (`UNUserNotificationCenter`, `CLLocationManager`); the system dialog shows the first time | not answered yet: the website hides what depends on them |
-| `settings`, `app`, `location` | the system dialog the first time, System Settings after | not yet |
-| `test` | a native notification | not yet |
+| `status`, `connect` | notification and location permission (`UNUserNotificationCenter`, `CLLocationManager`); the system dialog shows the first time | notifications are allowed (neither system gates them for a desktop app); the device's `installationId` for the notifications below |
+| `settings`, `app`, `location` | the system dialog the first time, System Settings after | the system's page: `ms-settings:notifications` and `ms-settings:privacy-location` on Windows ([Microsoft](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)); GNOME's `gnome-control-center` or Plasma's `systemsettings` on Linux (Plasma has no location page) |
+| `test` | a native notification | a native notification (Linux `libnotify` over D-Bus, a Windows toast) |
+| `save`, `disconnect` | the account's token for the notifications below, or its removal | the same |
 
-Also native: a download comes down to a temporary place and then the system's save panel asks where to keep the copy (its wording is the system's), and the file manager shows it; printing opens the system's print panel (on macOS the app does it, the other web views have `window.print()`); `window.open` and `target="_blank"` open the default browser. On macOS the page runs under the title bar with the traffic lights over it, and the top edge drags the window. Only the `native` command and window dragging are open to the website, and only to its own origin (`desktop/build.rs` writes that from `RPD_UPSTREAM_URL`). The user agent ends with `DistributorDesktop/<version>`, plus `DistributorMaterial` where the window is see-through (macOS, Windows, and Hyprland on Linux: the system paints behind the page, as the website's `desktop-material.css` lets it); the website uses both for its shell defaults. The app has no theme of its own: the window and the website follow the system's.
+**Camera, microphone and location** are allowed for the website this app is made for, and only while the page is that site (`on_permission_request`): without it WebKitGTK refuses all three on Linux. The system still gates them where it has a gate: macOS asks the user (`Info.plist` has the reasons), and Windows has its own privacy settings.
+
+**Notifications** use the `android_pull` channel the backend already has (`docs/notifications/FE_GUIDE_PUSH.md` there), as the Android app does: the signed-in page registers the device and hands over a read-only device token, and a worker (`desktop/src/push.rs`) asks the website for that account's unread notifications every 5 minutes and shows them with the system's own. It runs in the app while it is open. On Windows and Linux it also starts at login with no window (`distributor --worker`; the current user's `Run` key on Windows, a freedesktop autostart entry on Linux), so notifications arrive with the app closed. Workers share one state file in the app's data folder and take turns on a lock file, so a notification shows once. The token is kept there, readable by the user alone, and goes to the website only; signing out or switching notifications off removes it and the autostart entry. macOS has no login worker yet.
+
+**Look.** Only on macOS is the window see-through, with the sidebar material, the page's base colours left to the system (the user agent says `DistributorMaterial`) and the content as an inset panel; the windows of Windows and Linux suit the page's own colours, so they keep them. The theme is the system's everywhere, and the page has no animations of its own.
+
+Also native: a download comes down to a temporary place and then the system's save panel asks where to keep the copy, titled "Save a copy" in the page's language (the page hands over the words: the website's `desktop.saveCopy`); once saved, the file manager opens on it (`open -R` on macOS, `explorer /select,` on Windows, the freedesktop `FileManager1.ShowItems` call on Linux, else the folder). Printing opens the system's print panel (on macOS the app does it, the other web views have `window.print()`). `window.open` and `target="_blank"` open the default browser. On macOS the page runs under the title bar with the traffic lights over it, and the top edge drags the window. Only the `native` command and window dragging are open to the website, and only to its own origin (`desktop/build.rs` writes that from `RPD_UPSTREAM_URL`). The user agent ends with `DistributorDesktop/<version>`, which the website uses for its shell defaults.
 
 ### Install without a warning
 
@@ -199,8 +206,8 @@ The version is `version.env`'s, shared with Android and iOS. Packages are writte
 
 - **macOS:** the build is signed ad hoc (enough on the Mac that built it). For other Macs it needs an Apple Developer ID Application certificate and notarization; the iOS Distribution certificate in the secrets above does not do. Without them Gatekeeper warns on opening. Add the certificate, its password and notarization credentials as secrets; the workflow does not sign or notarize yet.
 - **Windows:** unsigned packages show SmartScreen's warning until a code-signing certificate is added.
-- **Notification delivery:** the permission is native, but the backend only sends to `android_pull` and `apns`; desktop has no channel until the backend adds one.
-- **Windows** has not been built or run yet; the workflow is its first check.
+- **Notifications** reach the desktop through the backend's `android_pull` channel, which registers the device as an Android one (`subscriptions/android`): the backend team should know, and may want a channel of its own.
+- **Windows** builds in CI, but nobody has run it: the install script's download step, the notifications toast, the login worker and the save panel are untried there.
 
 ## Validation and size
 

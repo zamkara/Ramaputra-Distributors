@@ -130,6 +130,7 @@ fn answer(request: u64, permission: bool) -> Value {
         "permission": if permission { "granted" } else { "denied" },
         "tools": true,
         "location": location_state(),
+        "installationId": crate::push::installation_id(),
     })
 }
 

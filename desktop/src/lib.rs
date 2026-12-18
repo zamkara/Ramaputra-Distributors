@@ -6,23 +6,39 @@ mod download;
 #[cfg(target_os = "macos")]
 mod macos;
 mod native;
+mod push;
 
 use serde_json::Value;
-use tauri::webview::NewWindowResponse;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
 
 /// Names the shell to the website (`desktopAgent`, `materialAgent` in the web repo's `app/utils/push.ts`), which renders per
 /// shell: `DistributorMaterial` says the window is see-through, so the page leaves its base colours to the system.
 const USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 DistributorDesktop/";
 
-/// Whether the system paints behind the page: macOS and Windows always do (below); on Linux only a compositor that blurs a
-/// see-through window by itself does (Hyprland). GNOME cannot blur behind an app, and KDE only when asked, so those stay solid.
+/// Whether the system paints behind the page: only on macOS, where the window is see-through with the sidebar material.
+/// Windows and Linux keep the page's own colours, which suit their windows.
 fn material() -> bool {
-    cfg!(any(target_os = "macos", target_os = "windows"))
-        || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-        || std::env::var("XDG_CURRENT_DESKTOP")
-            .is_ok_and(|desktop| desktop.eq_ignore_ascii_case("hyprland"))
+    cfg!(target_os = "macos")
+}
+
+/// The page may use the camera, the microphone and the location, as the app's own, only while it is the website this app is
+/// made for; the system still asks the user where it has such a gate (macOS), or has its privacy settings (Windows).
+/// Without this WebKitGTK refuses all three on Linux.
+fn permission(webview: tauri::Webview, kind: PermissionKind) -> PermissionResponse {
+    let site = env!("RPD_UPSTREAM_URL").parse::<Url>().ok();
+    let here = webview.url().ok();
+    let trusted =
+        matches!((site, here), (Some(site), Some(here)) if site.origin() == here.origin());
+    match kind {
+        PermissionKind::Camera | PermissionKind::Microphone | PermissionKind::Geolocation
+            if trusted =>
+        {
+            PermissionResponse::Allow
+        }
+        _ => PermissionResponse::Default,
+    }
 }
 
 /// Runs on a worker thread (async), because answering may wait for the user at a system dialog.
@@ -34,11 +50,18 @@ async fn native(app: tauri::AppHandle, message: Value) -> Option<Value> {
         .flatten()
 }
 
+/// `distributor --worker`: only the notifications worker, with no window, started at login (`push.rs`).
+pub fn worker() -> ! {
+    push::run()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![native])
         .setup(|app| {
+            // The worker that fetches the account's notifications while the app is open (`push.rs`).
+            std::thread::spawn(push::run);
             #[cfg(target_os = "macos")]
             macos::install_notification_delegate();
             let url = env!("RPD_UPSTREAM_URL").parse().expect("RPD_UPSTREAM_URL");
@@ -67,23 +90,20 @@ pub fn run() {
                     NewWindowResponse::Deny
                 })
                 // A download is saved as a copy where the user says (`download.rs`).
-                .on_download(download::handle);
+                .on_download(download::handle)
+                .on_permission_request(permission);
             // No frame on macOS: the page runs under the title bar and the traffic lights float over it (`shell.js` makes room and drags).
             #[cfg(target_os = "macos")]
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
-            // See-through where the system paints behind the page (`material()`): macOS's sidebar material, Windows 11's Mica, and
-            // on Linux what the compositor does with it. The page leaves its base colours off (the web repo's `desktop-material.css`).
+            // See-through, with macOS's sidebar material behind the page; the page leaves its base colours off (the web repo's
+            // `desktop-material.css`).
             let builder = builder.transparent(material());
             #[cfg(target_os = "macos")]
-            let effect = tauri::window::Effect::Sidebar;
-            #[cfg(target_os = "windows")]
-            let effect = tauri::window::Effect::Mica;
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             let builder = builder.effects(
                 tauri::window::EffectsBuilder::new()
-                    .effect(effect)
+                    .effect(tauri::window::Effect::Sidebar)
                     .state(tauri::window::EffectState::FollowsWindowActiveState)
                     .build(),
             );

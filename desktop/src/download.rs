@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::webview::DownloadEvent;
@@ -11,6 +12,15 @@ use tauri::{AppHandle, Manager, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 const TEMP_PREFIX: &str = "distributor-download-";
+
+/// The save panel's title, in the page's language (the page hands it over: `native.rs`, "strings").
+static TITLE: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_title(title: &str) {
+    if let Ok(mut held) = TITLE.lock() {
+        *held = title.to_owned();
+    }
+}
 
 pub fn handle(webview: Webview, event: DownloadEvent<'_>) -> bool {
     match event {
@@ -44,6 +54,9 @@ fn save_copy(app: AppHandle, temp: PathBuf) {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut dialog = app.dialog().file().set_file_name(name);
+    if let Some(title) = TITLE.lock().ok().filter(|title| !title.is_empty()) {
+        dialog = dialog.set_title(title.as_str());
+    }
     if let Ok(downloads) = app.path().download_dir() {
         dialog = dialog.set_directory(downloads);
     }
