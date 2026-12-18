@@ -17,6 +17,8 @@ if (window.__DISTRIBUTOR_OS__ === 'macos') {
   const TITLEBAR = 40 // below the traffic lights
   const DRAG_ZONE = 40
   const INTERACTIVE = 'a,button,input,textarea,select,summary,label,[contenteditable=true],[role=button],[role=menuitem],[role=tab],[role=combobox],[role=link],[role=switch],[role=checkbox]'
+  // The web view has no printing of its own on macOS: the system's print panel, through the app.
+  window.print = () => window.NativePush.postMessage(JSON.stringify({ action: 'print' }))
   const invoke = (command) => window.__TAURI_INTERNALS__?.invoke(command).catch(() => {})
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style')

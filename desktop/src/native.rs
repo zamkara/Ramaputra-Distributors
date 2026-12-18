@@ -16,6 +16,23 @@ pub fn open(url: &str) {
     let _ = std::process::Command::new(opener).arg(url).spawn();
 }
 
+/// Shows a file in the file manager (its folder, where the system cannot select it).
+pub fn reveal(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(folder) = path.parent() {
+        open(&folder.to_string_lossy());
+    }
+}
+
 /// One message from `window.NativePush.postMessage`; `Some` is what goes back as the `rpd-push` event.
 /// Windows and Linux do not answer the permission messages yet, so the website hides what depends on them.
 pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
@@ -27,6 +44,13 @@ pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
         "status" => return macos::status(request),
         #[cfg(target_os = "macos")]
         "connect" => return macos::connect(request),
+        // macOS's web view has no window.print(); the others do.
+        #[cfg(target_os = "macos")]
+        "print" => {
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                let _ = window.print();
+            }
+        }
         #[cfg(target_os = "macos")]
         "test" => macos::test(
             message["title"].as_str().unwrap_or(""),

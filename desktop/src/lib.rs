@@ -2,15 +2,14 @@
 //! and iOS). Nothing of the server, and no secret, is in the app. What a browser would ask the user for is the
 //! system's job here, and goes through `native.rs`.
 
+mod download;
 #[cfg(target_os = "macos")]
 mod macos;
 mod native;
 
-use std::path::PathBuf;
-
 use serde_json::Value;
-use tauri::webview::{DownloadEvent, NewWindowResponse};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::NewWindowResponse;
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 /// Names the shell to the website (`desktopAgent`, `materialAgent` in the web repo's `app/utils/push.ts`), which renders per
 /// shell: `DistributorMaterial` says the window is see-through, so the page leaves its base colours to the system.
@@ -37,6 +36,7 @@ async fn native(app: tauri::AppHandle, message: Value) -> Option<Value> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![native])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -66,33 +66,8 @@ pub fn run() {
                     native::open(url.as_str());
                     NewWindowResponse::Deny
                 })
-                // Exports and files land in Downloads, and the file manager shows where.
-                .on_download(|webview, event| {
-                    match event {
-                        DownloadEvent::Requested { destination, .. } => {
-                            if let Ok(dir) = webview.app_handle().path().download_dir() {
-                                let name = destination
-                                    .file_name()
-                                    .map(PathBuf::from)
-                                    .unwrap_or_default();
-                                *destination = dir.join(name);
-                            }
-                        }
-                        #[cfg(target_os = "macos")]
-                        DownloadEvent::Finished {
-                            path: Some(path),
-                            success: true,
-                            ..
-                        } => {
-                            let _ = std::process::Command::new("open")
-                                .arg("-R")
-                                .arg(path)
-                                .spawn();
-                        }
-                        _ => {}
-                    }
-                    true
-                });
+                // A download is saved as a copy where the user says (`download.rs`).
+                .on_download(download::handle);
             // No frame on macOS: the page runs under the title bar and the traffic lights float over it (`shell.js` makes room and drags).
             #[cfg(target_os = "macos")]
             let builder = builder
