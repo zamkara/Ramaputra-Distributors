@@ -58,6 +58,23 @@ fn permission(webview: tauri::Webview, kind: PermissionKind) -> PermissionRespon
     }
 }
 
+/// The page does not zoom with a pinch on the touchpad: WebKitGTK takes it before the page sees it, so it is stopped here.
+/// The size of things is the person's choice in Appearance (the web repo's `useZoomLock` does the same for the other systems).
+#[cfg(target_os = "linux")]
+fn lock_zoom(window: &tauri::WebviewWindow) {
+    use gtk::prelude::WidgetExt;
+    let _ = window.with_webview(|webview| {
+        webview.inner().connect_event(|_, event| {
+            let pinch = event.event_type() == gtk::gdk::EventType::TouchpadPinch;
+            if pinch {
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
+    });
+}
+
 /// Runs on a worker thread (async), because answering may wait for the user at a system dialog.
 #[tauri::command]
 async fn native(app: tauri::AppHandle, message: Value) -> Option<Value> {
@@ -116,6 +133,9 @@ pub fn run() {
                     .state(tauri::window::EffectState::FollowsWindowActiveState)
                     .build(),
             );
+            #[cfg(target_os = "linux")]
+            lock_zoom(&builder.build()?);
+            #[cfg(not(target_os = "linux"))]
             builder.build()?;
             Ok(())
         })
