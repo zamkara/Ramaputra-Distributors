@@ -5,6 +5,7 @@ const path = require('node:path')
 const { BrowserWindow, Menu, app, ipcMain, session, shell } = require('electron')
 const config = require('../config.json')
 const download = require('./download')
+const { inApp } = require('./links')
 const native = require('./native')
 const push = require('./push')
 
@@ -62,9 +63,11 @@ function open() {
   download.watch(ses, () => window)
   // The size of things is the person's choice in Appearance: no pinch zoom, as in the Tauri build.
   contents.setVisualZoomLevelLimits(1, 1)
-  // window.open and target="_blank" go to the default browser; the window stays on the website.
+  // window.open and target="_blank" go to the default browser; the website's other apps and the single sign-on open in this
+  // window instead (`links.js`), without the website's bridges.
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:|^mailto:/.test(url)) shell.openExternal(url)
+    if (inApp(url)) contents.loadURL(url)
+    else if (/^https?:|^mailto:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
   // The window itself may go to other hosts, as the Tauri build's does (the website's single sign-on and the apps beside it

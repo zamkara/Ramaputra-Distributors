@@ -3,6 +3,7 @@
 //! system's job here, and goes through `native.rs`.
 
 mod download;
+mod links;
 #[cfg(target_os = "macos")]
 mod macos;
 mod native;
@@ -11,7 +12,7 @@ mod update;
 
 use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 /// Names the shell to the website (`desktopAgent`, `materialAgent` in the web repo's `app/utils/push.ts`), which renders per
 /// shell: `DistributorMaterial` says the window is see-through, so the page leaves its base colours to the system.
@@ -99,6 +100,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos::install_notification_delegate();
             let url = env!("RPD_UPSTREAM_URL").parse().expect("RPD_UPSTREAM_URL");
+            let handle = app.handle().clone();
             let script = format!(
                 "window.__DISTRIBUTOR_OS__ = '{}';\n{}",
                 std::env::consts::OS,
@@ -110,9 +112,18 @@ pub fn run() {
                 .min_inner_size(800.0, 600.0)
                 .user_agent(&user_agent(&app.package_info().version.to_string()))
                 .initialization_script(script)
-                // window.open and target="_blank" go to the default browser, as in Safari's own links to other sites.
-                .on_new_window(|url, _| {
-                    native::open(url.as_str());
+                // window.open and target="_blank" go to the default browser, as in Safari's own links to other sites; the website's
+                // other apps and the single sign-on open in this window instead (`links.rs`), without the website's bridges.
+                .on_new_window(move |url, _| {
+                    let window = links::in_app(&url)
+                        .then(|| handle.get_webview_window("main"))
+                        .flatten();
+                    match window {
+                        Some(window) => {
+                            let _ = window.navigate(url);
+                        }
+                        None => native::open(url.as_str()),
+                    }
                     NewWindowResponse::Deny
                 })
                 // A download is saved as a copy where the user says (`download.rs`).

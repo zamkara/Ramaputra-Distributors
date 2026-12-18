@@ -30,6 +30,8 @@ case $(uname -m) in
     x86_64 | amd64 | AMD64) cpu=x64 ;;
     *) echo "build.sh: unsupported CPU: $(uname -m)" >&2; exit 1 ;;
 esac
+# Git Bash on a Windows arm64 runner reports an x86_64 CPU (it runs emulated); the runner says what it is.
+[[ ${RUNNER_ARCH:-} == ARM64 ]] && cpu=arm64
 # Electrobun names its own artifacts after its system (win) and prefixes them with it and the CPU.
 prefix=$system-$cpu
 [[ $system == windows ]] && prefix=win-$cpu

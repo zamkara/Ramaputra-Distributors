@@ -46,6 +46,7 @@ export default {
 				RPD_RELEASE_REPO: JSON.stringify(repo),
 				RPD_RELEASE_BASE: JSON.stringify(releaseBase),
 				RPD_VERSION_NAME: JSON.stringify(version),
+				RPD_IN_APP_URLS: JSON.stringify(process.env.RPD_IN_APP_URLS?.trim() ?? ""),
 			},
 		},
 		mac: {

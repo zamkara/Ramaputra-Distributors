@@ -11,6 +11,7 @@ import shell from "../preload.js" with { type: "text" };
 import { handle, type Shell } from "./bridge";
 import { SITE, VERSION } from "./constants";
 import { saveCopy } from "./download";
+import { inApp, rules } from "./links";
 import * as push from "./push";
 import { OS, startedAsWorker } from "./system";
 import { userAgent } from "./userAgent";
@@ -49,10 +50,10 @@ function start() {
 		title: "Distributor",
 		url: SITE,
 		frame: { width: 1440, height: 900 },
-		// The page gets no Electrobun RPC (`sandbox`), only the one-way channel `preload.js` uses, and may show only its own site:
-		// anything else, a link or a window, goes to the default browser.
+		// The page gets no Electrobun RPC (`sandbox`), only the one-way channel `preload.js` uses, and may show only its own site,
+		// the apps beside it and the single sign-on (`links.ts`): anything else, a link or a window, goes to the default browser.
 		sandbox: true,
-		navigationRules: JSON.stringify(["^*", `${origin}/*`]),
+		navigationRules: JSON.stringify(rules(origin)),
 		preload: `window.__RPD__=${JSON.stringify({ version: VERSION, agent: userAgent(OS, process.arch, VERSION, false) })};\n${shell}`,
 	});
 	const view = win.webview;
@@ -97,7 +98,11 @@ function start() {
 			if (["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) Utils.openExternal(url.href);
 		} catch {}
 	};
-	on("new-window-open", (event) => external((event.data.detail as { url?: string })?.url));
+	on("new-window-open", (event) => {
+		const target = (event.data.detail as { url?: string })?.url;
+		if (target && inApp(target)) view.loadURL(target);
+		else external(target);
+	});
 	on("will-navigate", (event) => {
 		try {
 			const { url, allowed } = JSON.parse(String(event.data.detail));

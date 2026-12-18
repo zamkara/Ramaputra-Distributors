@@ -13,6 +13,8 @@ fn main() {
             );
             "http://localhost:3000".into()
         });
+    // The addresses that open in the app, not the browser (`src/links.rs`).
+    println!("cargo:rerun-if-env-changed=RPD_IN_APP_URLS");
     // The repository whose latest release the app updates from, given by `build-desktop.sh`.
     println!("cargo:rerun-if-env-changed=RPD_RELEASE_REPO");
     let repo = env::var("RPD_RELEASE_REPO")

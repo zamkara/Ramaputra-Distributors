@@ -13,4 +13,6 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
   console.error('Set RPD_RELEASE_REPO (owner/name)')
   process.exit(1)
 }
-fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify({ url, repo }))
+// The addresses that open in the app, not the browser (`src/links.js`); none is fine.
+const inApp = process.env.RPD_IN_APP_URLS ?? ''
+fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify({ url, repo, inApp }))

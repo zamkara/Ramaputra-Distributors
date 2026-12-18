@@ -35,6 +35,8 @@ jobs:
       # The stand-in address is for pull requests only; a release or a manual run needs the real secret.
       RPD_UPSTREAM_URL: ${{ github.event_name == 'pull_request' && 'https://example.com' || secrets.RPD_UPSTREAM_URL }}
       RPD_VERSION_NAME: ${{ inputs.version }}
+      # The addresses that open in the app, not the browser (the single sign-on); the apps beside the website always do.
+      RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
     defaults:
       run:
         shell: bash
