@@ -82,7 +82,7 @@ DESKTOP
     *)
         win() { cygpath -w "$1"; }
         makensis -V2 \
-            "-DOUT=$(win "$PWD/$out/Distributor_${version_name}_setup.exe")" \
+            "-DOUT=$(win "$PWD/$out/Distributor_${version_name}_${cpu}-setup.exe")" \
             "-DEXE=$(win "${CARGO_TARGET_DIR:-$PWD/target}/release/distributor.exe")" \
             "-DICON=$(win "$PWD/../desktop/icons/package.ico")" \
             "-DVERSION=$version_name" installer.nsi
