@@ -1,0 +1,245 @@
+name: Build & release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Validate production release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check production configuration
+        env:
+          RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
+          RPD_RELEASE_KEYSTORE_BASE64: ${{ secrets.RPD_RELEASE_KEYSTORE_BASE64 }}
+          RPD_RELEASE_KEY_ALIAS: ${{ secrets.RPD_RELEASE_KEY_ALIAS }}
+          RPD_RELEASE_STORE_PASSWORD: ${{ secrets.RPD_RELEASE_STORE_PASSWORD }}
+          RPD_RELEASE_KEY_PASSWORD: ${{ secrets.RPD_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in RPD_UPSTREAM_URL RPD_RELEASE_KEYSTORE_BASE64 RPD_RELEASE_KEY_ALIAS RPD_RELEASE_STORE_PASSWORD RPD_RELEASE_KEY_PASSWORD; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (("${#missing[@]}")); then
+            printf 'Missing repository secrets: %s\n' "${missing[*]}"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          value = os.environ["RPD_UPSTREAM_URL"]
+          url = urlsplit(value)
+          if (url.scheme != "https" or not url.hostname or url.username or url.password
+                  or url.path not in ("", "/") or url.query or url.fragment
+                  or any(c.isspace() for c in value)):
+              raise SystemExit("RPD_UPSTREAM_URL must be an HTTPS origin.")
+          url.port
+          PY
+          python3 in-app-urls.py check
+      - name: Read shared version and reject existing tags
+        id: version
+        run: |
+          set -euo pipefail
+          source version.env
+          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION_NAME"; exit 1; }
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "VERSION_CODE must be 1..9999"; exit 1; }
+          if git show-ref --verify --quiet "refs/tags/v$VERSION_NAME"; then
+            echo "Tag v$VERSION_NAME exists. Increase both values in version.env."
+            exit 1
+          fi
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - name: Validate scripts and signing tests
+        run: |
+          bash -n build-android.sh build-ios.sh ios/ci-release.sh version.env
+          python3 -m unittest discover -s tests -v
+
+  android:
+    name: Build signed Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RPD_VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+      RPD_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager=$(find "$sdk_root/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)
+          [[ -n "$sdkmanager" ]] || { echo "Android sdkmanager not found"; exit 1; }
+          yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null || true
+          if ! "$sdkmanager" --sdk_root="$sdk_root" --install "platforms;android-37.0"; then
+            "$sdkmanager" --sdk_root="$sdk_root" --install "platforms;android-37"
+          fi
+          "$sdkmanager" --sdk_root="$sdk_root" --install "build-tools;36.0.0"
+          platform_dir=$(find "$sdk_root/platforms" -mindepth 1 -maxdepth 1 -type d -name 'android-37*' | sort | head -n 1)
+          [[ -f "$platform_dir/android.jar" ]] || { echo "Android platform 37 not installed"; exit 1; }
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_PLATFORM=$(basename "$platform_dir")"
+          } >> "$GITHUB_ENV"
+      - name: Build and verify signed APK
+        env:
+          RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
+          RPD_RELEASE_KEYSTORE_BASE64: ${{ secrets.RPD_RELEASE_KEYSTORE_BASE64 }}
+          RPD_RELEASE_KEY_ALIAS: ${{ secrets.RPD_RELEASE_KEY_ALIAS }}
+          RPD_RELEASE_STORE_PASSWORD: ${{ secrets.RPD_RELEASE_STORE_PASSWORD }}
+          RPD_RELEASE_KEY_PASSWORD: ${{ secrets.RPD_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export RPD_RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$RPD_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$RPD_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RPD_RELEASE_KEYSTORE"
+          bash build-android.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-release
+          path: /tmp/rpd-dms/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: Build unsigned iOS IPA
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      RPD_VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+      RPD_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Build unsigned device IPA
+        env:
+          RPD_UPSTREAM_URL: ${{ secrets.RPD_UPSTREAM_URL }}
+          RPD_IN_APP_URLS: ${{ secrets.RPD_IN_APP_URLS }}
+          RPD_IOS_BUNDLE_ID: ${{ vars.RPD_IOS_BUNDLE_ID || 'id.co.ramaputra.dms' }}
+        run: |
+          xcodebuild -version
+          bash build-ios.sh unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-release
+          path: |
+            /tmp/rpd-dms/ios/app-unsigned.ipa
+            /tmp/rpd-dms/ios/dSYMs.zip
+            /tmp/rpd-dms/ios/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    name: Desktop packages
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.prepare.outputs.version_name }}
+
+  release:
+    name: Publish one release
+    # Android and iOS decide the release; a desktop package that failed is left out, never blocks it.
+    needs: [prepare, android, ios, desktop]
+    if: ${{ !cancelled() && needs.android.result == 'success' && needs.ios.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+      VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-release
+          path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ios-release
+          path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release
+      - name: Verify and name release assets
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          test -s release/app-release.apk
+          test -s release/app-unsigned.ipa
+          test -s release/dSYMs.zip
+          mv release/app-release.apk release/distributor-ramaputra.apk
+          mv release/app-unsigned.ipa release/distributor-ramaputra.ipa
+          ls -l release
+      - name: Collect changes since the previous release
+        run: |
+          set -euo pipefail
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$previous" ]]; then
+            # A history that started over no longer contains the previous release: list everything.
+            if git merge-base --is-ancestor "$previous" "$GITHUB_SHA"; then range="$previous..$GITHUB_SHA"; else range="$GITHUB_SHA"; fi
+          else
+            range="$GITHUB_SHA"
+          fi
+          {
+            echo "Android, iOS and desktop — version $VERSION_NAME ($VERSION_CODE)"
+            echo
+            echo "Android APK is signed. The iOS IPA is unsigned and requires signing before installation on an iPhone."
+            echo "The desktop packages (macOS, Windows, Linux; arm64 and x64) are unsigned: macOS and Windows warn before opening them."
+            echo
+            git log --reverse --pretty=format:'- %s' "$range"
+            echo
+          } > "$RUNNER_TEMP/changelog.md"
+      - name: Publish both packages together
+        run: |
+          set -euo pipefail
+          # gh creates a draft, uploads all assets, then publishes it.
+          shopt -s nullglob
+          assets=(release/distributor-ramaputra.apk release/distributor-ramaputra.ipa release/distributor-ramaputra-*)
+          gh release create "v$VERSION_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Distributor Ramaputra $VERSION_NAME ($VERSION_CODE)" \
+            --notes-file "$RUNNER_TEMP/changelog.md" \
+            "${assets[@]}"
