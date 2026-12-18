@@ -8,6 +8,8 @@ echo --% >/dev/null;: ' | out-null
 # on Windows set $env:DISTRIBUTOR_ACTION='uninstall' before `irm`.
 # It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64). Every build,
 # whatever its engine, has one name and one identity, so there is only one app: installing another build replaces the first.
+# Without DISTRIBUTOR_ENGINE, a terminal gets a menu: press 1, 2 or 3, no Enter. Installing again, of the same build or another,
+# first removes the old one with all that only served it (menu entry, command, caches, unfinished updates); the data stays.
 # Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium; rust), DISTRIBUTOR_REPO (owner/name, default
 # below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux), DISTRIBUTOR_PACKAGE (a package already on disk, in place of the
 # download), DISTRIBUTOR_DRY_RUN=1 (print the download link, or list what would be removed, and stop), DISTRIBUTOR_KEEP_DATA=1
@@ -27,8 +29,11 @@ esac
 fail() { echo "install: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- uninstall
-if [ "$action" = uninstall ]; then
+cleaning=
+uninstall_app() {
+    # Switching builds (`cleaning`) removes the app and all that only served it, and keeps what is the person's own.
     keep=${DISTRIBUTOR_KEEP_DATA:-}
+    [ -z "$cleaning" ] || keep=1
     found=0
     # Only ever called with a path this file spells out, or the place its own symlink points to.
     remove() {
@@ -38,6 +43,7 @@ if [ "$action" = uninstall ]; then
         fi
     }
     data() { [ -n "$keep" ] || remove "$1"; }
+    cached() { if [ -n "$cleaning" ]; then remove "$1"; else data "$1"; fi; }
 
     if [ -z "$dry" ]; then
         if [ "$(uname -s)" = Darwin ]; then osascript -e 'tell application "Distributor" to quit' >/dev/null 2>&1 || true; fi
@@ -50,15 +56,15 @@ if [ "$action" = uninstall ]; then
         remove "${DISTRIBUTOR_APP_DIR:-/Applications}/Distributor.app"
         remove /Applications/Distributor.app
         remove "$HOME/Applications/Distributor.app"
-        for name in "$id" Distributor; do
-            data "$lib/Application Support/$name"
-            data "$lib/Caches/$name"
-            data "$lib/WebKit/$name"
-            data "$lib/HTTPStorages/$name"
-            data "$lib/HTTPStorages/$name.binarycookies"
-            data "$lib/Saved Application State/$name.savedState"
-            data "$lib/Preferences/$name.plist"
-            data "$lib/Logs/$name"
+        for entry in "$id" Distributor; do
+            data "$lib/Application Support/$entry"
+            cached "$lib/Caches/$entry"
+            cached "$lib/WebKit/$entry"
+            data "$lib/HTTPStorages/$entry"
+            data "$lib/HTTPStorages/$entry.binarycookies"
+            data "$lib/Saved Application State/$entry.savedState"
+            data "$lib/Preferences/$entry.plist"
+            data "$lib/Logs/$entry"
         done
         [ -n "$dry" ] || defaults delete "$id" >/dev/null 2>&1 || true
     else
@@ -78,10 +84,10 @@ if [ "$action" = uninstall ]; then
         remove "$config/autostart/distributor-worker.desktop"
         remove "$config/autostart/distributor.desktop"
         for size in 32x32 128x128 256x256 512x512; do remove "$share/icons/hicolor/$size/apps/distributor.png"; done
-        for name in "$id" Distributor; do
-            data "$share/$name"
-            data "$cache/$name"
-            data "$config/$name"
+        for entry in "$id" Distributor; do
+            data "$share/$entry"
+            cached "$cache/$entry"
+            data "$config/$entry"
         done
         if [ -z "$dry" ] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database "$share/applications" >/dev/null 2>&1 || true
@@ -94,9 +100,16 @@ if [ "$action" = uninstall ]; then
         fi
     fi
 
+    # What an update that did not finish leaves behind.
+    for leftover in "${TMPDIR:-/tmp}"/distributor-update-*; do remove "$leftover"; done
+    [ -z "$cleaning" ] || return 0
     if [ "$found" = 0 ]; then echo "Distributor is not installed."
     elif [ -n "$dry" ]; then echo "Nothing was removed (a dry run)."
     else echo "Distributor is removed."; fi
+}
+
+if [ "$action" = uninstall ]; then
+    uninstall_app
     exit 0
 fi
 
@@ -112,6 +125,31 @@ case $(uname -m) in
     x86_64 | amd64) arch=x64 ;;
     *) fail "this CPU is not supported: $(uname -m)" ;;
 esac
+
+# Which build: DISTRIBUTOR_ENGINE, or one key of a menu (no Enter) when there is a terminal to ask on, even when this file is piped
+# into `sh`. Without either, the WebKit build.
+if [ -z "${DISTRIBUTOR_ENGINE:-}" ] && (: </dev/tty) 2>/dev/null; then
+    printf '%s\n' 'Which build of Distributor?' \
+        '  1) WebKit    the system web view, the default (about 9 MB)' \
+        '  2) Rust      the thinnest, the same web view (about 4 MB)' \
+        '  3) Chromium  brings its own engine (about 100 MB)' \
+        '  q) quit' >/dev/tty
+    saved=$(stty -g </dev/tty)
+    trap 'stty "$saved" </dev/tty' EXIT INT TERM
+    stty -icanon -echo min 1 </dev/tty
+    while :; do
+        key=$(dd bs=1 count=1 2>/dev/null </dev/tty || true)
+        case $key in
+            1) DISTRIBUTOR_ENGINE=webkit; break ;;
+            2) DISTRIBUTOR_ENGINE=rust; break ;;
+            3) DISTRIBUTOR_ENGINE=chromium; break ;;
+            q | Q) stty "$saved" </dev/tty; echo "Nothing was installed."; exit 0 ;;
+        esac
+    done
+    stty "$saved" </dev/tty
+    trap - EXIT INT TERM
+    echo "-> $DISTRIBUTOR_ENGINE" >/dev/tty
+fi
 
 # The WebKit build keeps the names it has always had; the others carry their engine's name.
 case ${DISTRIBUTOR_ENGINE:-webkit} in
@@ -141,6 +179,14 @@ if [ -n "${DISTRIBUTOR_PACKAGE:-}" ]; then
 else
     echo "Downloading $name"
     get "$url" "$tmp/$name"
+fi
+
+# The package is here: only now is the old build, whichever it was, removed with all that served it (its menu entry, command,
+# caches and a half-finished update), so that nothing of it stays beside the new one. The person's own data stays.
+if [ -z "${DISTRIBUTOR_NO_CLEAN:-}" ]; then
+    cleaning=1
+    uninstall_app >/dev/null
+    cleaning=
 fi
 
 if [ "$(uname -s)" = Darwin ]; then
@@ -265,7 +311,25 @@ if ($action -ne 'install') {
 } else {
     # -------------------------------------------------------------- install
     $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
-    $engine = if ($env:DISTRIBUTOR_ENGINE) { $env:DISTRIBUTOR_ENGINE } else { 'webkit' }
+    $engine = $env:DISTRIBUTOR_ENGINE
+    if (-not $engine -and -not [Console]::IsInputRedirected) {
+        # One key, no Enter.
+        Write-Host 'Which build of Distributor?'
+        Write-Host '  1) WebKit    the system web view, the default (about 9 MB)'
+        Write-Host '  2) Rust      the thinnest, the same web view (about 4 MB)'
+        Write-Host '  3) Chromium  brings its own engine (about 100 MB)'
+        Write-Host '  q) quit'
+        while (-not $engine) {
+            switch ([Console]::ReadKey($true).KeyChar) {
+                '1' { $engine = 'webkit' }
+                '2' { $engine = 'rust' }
+                '3' { $engine = 'chromium' }
+                { $_ -in 'q', 'Q' } { Write-Output 'Nothing was installed.'; return }
+            }
+        }
+        Write-Host "-> $engine"
+    }
+    if (-not $engine) { $engine = 'webkit' }
     if ($engine -notin 'webkit', 'chromium', 'rust') { throw "Unknown engine: $engine. Use: webkit, chromium or rust" }
     # The WebKit build keeps the names it has always had; the others carry their engine's name.
     $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
@@ -283,6 +347,13 @@ if ($action -ne 'install') {
         Unblock-File -Path $file
         # Another build of the app (another engine) is replaced, not kept beside it; its data stays.
         [void](Uninstall-App)
+        # And all that only served it: its folder, its Start menu entry and the leftovers of an unfinished update. The data stays.
+        foreach ($leftover in (Join-Path $env:LOCALAPPDATA 'Programs\Distributor'),
+                              (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Distributor.lnk')) {
+            if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Recurse -Force }
+        }
+        Get-ChildItem -Path ([System.IO.Path]::GetTempPath()) -Filter 'distributor-update-*' -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         Start-Process -FilePath $file -ArgumentList '/S' -Wait
         Remove-Item -Path $file -Force
         Write-Output 'Distributor is installed. Open it from the Start menu.'
