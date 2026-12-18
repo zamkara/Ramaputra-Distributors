@@ -1,0 +1,116 @@
+// Distributor desktop app, Chromium build: a native window around the website (`config.json`, written at build time from
+// RPD_UPSTREAM_URL like the other shells; no secret and no server inside). Beside the Tauri build in `desktop/`, to compare
+// engines: same bridge, same notifications, same updates, same user agent tokens. Experimental.
+const path = require('node:path')
+const { BrowserWindow, Menu, app, ipcMain, session, shell } = require('electron')
+const config = require('../config.json')
+const download = require('./download')
+const native = require('./native')
+const push = require('./push')
+
+const ORIGIN = new URL(config.url).origin
+const PARTITION = 'persist:distributor'
+const worker = process.argv.includes('--worker')
+
+app.setName('Distributor')
+app.setAppUserModelId('id.co.ramaputra.dms')
+
+// The system's own, as its web view says it: claiming another system's would make the page assume its keys and ways.
+function userAgent() {
+  const system =
+    process.platform === 'darwin'
+      ? 'Macintosh; Intel Mac OS X 10_15_7'
+      : process.platform === 'win32'
+        ? 'Windows NT 10.0; Win64; x64'
+        : `X11; Linux ${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
+  return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36 DistributorDesktop/${app.getVersion()}`
+}
+
+const trusted = (url) => {
+  try {
+    return new URL(url).origin === ORIGIN
+  } catch {
+    return false
+  }
+}
+
+// The page may use the camera, the microphone and the location, as the app's own, only while it is the website this app is
+// made for.
+const GRANTED = new Set(['media', 'geolocation', 'notifications', 'clipboard-sanitized-write', 'fullscreen'])
+
+function secure(ses) {
+  ses.setUserAgent(userAgent())
+  ses.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(GRANTED.has(permission) && trusted(details.requestingUrl)),
+  )
+  ses.setPermissionCheckHandler((_contents, permission, origin) => GRANTED.has(permission) && trusted(origin))
+}
+
+function open() {
+  const ses = session.fromPartition(PARTITION)
+  secure(ses)
+  const window = new BrowserWindow({
+    title: 'Distributor',
+    width: 1440,
+    height: 900,
+    minWidth: 800,
+    minHeight: 600,
+    show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), partition: PARTITION, sandbox: true },
+  })
+  const contents = window.webContents
+  download.watch(ses, () => window)
+  // The size of things is the person's choice in Appearance: no pinch zoom, as in the Tauri build.
+  contents.setVisualZoomLevelLimits(1, 1)
+  // window.open and target="_blank" go to the default browser; the window stays on the website.
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:|^mailto:/.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (trusted(url)) return
+    event.preventDefault()
+    if (/^https?:/.test(url)) shell.openExternal(url)
+  })
+  window.once('ready-to-show', () => window.show())
+  window.loadURL(config.url)
+  return window
+}
+
+if (worker) {
+  // Only the notifications worker, with no window, started at login.
+  app.dock?.hide()
+  app.whenReady().then(push.run)
+  app.on('window-all-closed', () => {})
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  let window
+  app.on('second-instance', () => {
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.focus()
+  })
+  app.whenReady().then(() => {
+    // Windows and Linux windows have no menu bar; macOS keeps its menu (copy and paste live there).
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+    ipcMain.on('native', async (event, raw) => {
+      // Only the website's own page may ask.
+      if (!trusted(event.senderFrame?.url ?? '')) return
+      let message
+      try {
+        message = JSON.parse(raw)
+      } catch {
+        return
+      }
+      const answer = await native.handle(message).catch(() => null)
+      if (answer && !event.sender.isDestroyed()) event.sender.send('native-answer', answer)
+    })
+    window = open()
+    push.run()
+  })
+  app.on('window-all-closed', () => app.quit())
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) window = open()
+  })
+}

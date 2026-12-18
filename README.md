@@ -8,6 +8,32 @@ Small Android and iOS shells, and a desktop app, for the DMS website. Android us
   <img src="assets/preview_light.png" alt="Distributor Ramaputra app preview" width="320">
 </picture>
 
+## Install and uninstall the desktop app
+
+One script, `install`, does both, on any system. It is a shell script and a PowerShell script at once, so the same file serves all three:
+
+```sh
+# macOS and Linux: install (or update)
+curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh
+# macOS and Linux: remove completely
+curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh -s -- uninstall
+```
+
+```powershell
+# Windows (PowerShell): install (or update)
+irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | iex
+# Windows: remove completely
+$env:DISTRIBUTOR_ACTION='uninstall'; irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | iex
+```
+
+**Engines (experimental).** The same app is built on three web engines so they can be compared: `webkit` (the system's: WebKit on macOS, WebView2 on Windows, WebKitGTK on Linux; the default, about 5 MB), `chromium` (Electron, brings Chromium) and `electrobun` (Electrobun, brings its own engine on Linux). Choose with `DISTRIBUTOR_ENGINE`, e.g. `curl -fsSL <link> | DISTRIBUTOR_ENGINE=chromium sh` or `$env:DISTRIBUTOR_ENGINE='chromium'` before `irm`. All builds have one name and one identity, so there is only ever one app: installing another engine replaces the first, and its login entry and data folders are the same ones. To start from nothing, uninstall first.
+
+**Install.** It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the `.tar.gz` unpacked into `~/.local/distributor.app` on Linux, with a menu entry and a `distributor` command (no root, the same layout [Zed](https://zed.dev) uses; the WebKit build runs on the system's own WebKitGTK and GTK, and the installer says which libraries are missing), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Run it again to update.
+
+**Uninstall.** It stops the app and its notification worker, then takes away the app, its menu and login entries, and its data (session, notification state, caches, logs), wherever `install` put it. A `.deb` or `.rpm` package needs root, so the script only says how to remove it.
+
+Settings, as environment variables: `DISTRIBUTOR_ENGINE`, `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_PACKAGE` (a package already on disk, in place of the download), `DISTRIBUTOR_KEEP_DATA=1` (uninstall: keep the data), `DISTRIBUTOR_DRY_RUN=1` (print the link, or list what would be removed, and stop).
+
 ## Notifications
 
 One native way on both systems: the app asks the system for permission itself when it opens; turning notifications off is the phone's own setting. Once someone is signed in, the website (`app/composables/usePush.ts` in the web repo) connects through `window.NativePush` and registers the phone with the backend (`docs/notifications/FE_GUIDE_PUSH.md` there). No Firebase and no third-party dependency.
@@ -191,36 +217,9 @@ Also native: a download comes down to a temporary place and then the system's sa
 
 **If the window lags or shows artefacts on Linux.** The page is drawn by WebKitGTK, and on some graphics drivers (most often NVIDIA, on Wayland) it and the driver disagree. [Tauri's own advice](https://v2.tauri.app/develop/debug/linux-graphics/), from the least to the most drastic: `__NV_DISABLE_EXPLICIT_SYNC=1` (fixes the Wayland "Error 71" crash at no cost), then `WEBKIT_DISABLE_DMABUF_RENDERER=1` (fixes the blank window and the DMABUF errors, but gives up the faster rendering path, so it can make lag worse), then `WEBKIT_DISABLE_COMPOSITING_MODE=1` (a last resort). Try one at a time, in front of the command (`WEBKIT_DISABLE_DMABUF_RENDERER=1 distributor`), and tell which one helps, with the graphics card and `echo $XDG_SESSION_TYPE`. The `.deb` and `.rpm` packages use the system's WebKitGTK too; and the `.tar.gz` needs no root.
 
-### Install without a warning
+### Other engines (experimental)
 
-One script, `install`, installs the latest release's desktop app on any system. It is a shell script and a PowerShell script at once, so the same link serves all three:
-
-```sh
-# macOS and Linux
-curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh
-wget -qO- https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh
-```
-
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | iex
-```
-
-It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the `.tar.gz` unpacked into `~/.local/distributor.app` on Linux, with a menu entry and a `distributor` command (no root, the same layout [Zed](https://zed.dev) uses; it runs on the system's own WebKitGTK and GTK, and the installer says which libraries are missing), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Settings, as environment variables: `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_PACKAGE` (a package already on disk, in place of the download), `DISTRIBUTOR_DRY_RUN=1` (print the link and stop). Run it again to update.
-
-### Uninstall
-
-`uninstall` is the same kind of file and removes the app completely: it stops the app and its notification worker, then takes away the app, its menu and login entries, and its data (session, notification state, caches, logs), wherever `install` put it. Every build of the app, whatever its engine, has one name and one identity, so there is only ever one of them, and `uninstall` followed by `install` is a clean switch.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/uninstall | sh
-```
-
-```powershell
-irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/uninstall | iex
-```
-
-Settings: `DISTRIBUTOR_KEEP_DATA=1` (remove the app only), `DISTRIBUTOR_APP_DIR` (where it was installed, if not the default), `DISTRIBUTOR_DRY_RUN=1` (list what would go and stop). A `.deb` or `.rpm` package needs root, so the script only says how to remove it.
+To compare engines, the same app is also built on Chromium. `electron/` is [Electron](https://www.electronjs.org) around the same website (`DISTRIBUTOR_ENGINE=chromium` in `install`; the packages end in `-chromium`, about 100 MB against the WebKit build's 5): the same `window.NativePush` bridge, notifications worker (`push.js`, which keeps its state in the same folders), save-a-copy downloads, updates (from the same `latest.json`, its own package), and user agent tokens (`DistributorDesktop/`, no `DistributorMaterial`: the macOS see-through window is the WebKit build's alone for now). Camera, microphone and the location are granted to the website only, as there. Differences: Chromium's location needs a network provider on Windows and Linux that this build does not configure, so the page's location may fail there; the macOS window is a plain one (no inset panel, no traffic lights over the page). On Linux the launcher adds `--no-sandbox` only where the system restricts user namespaces (Ubuntu 24.04), and picks Wayland when there is one. Build: `electron/build.sh` (Node 20+, `RPD_UPSTREAM_URL`).
 
 ### Build
 

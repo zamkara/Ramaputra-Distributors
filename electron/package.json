@@ -1,0 +1,18 @@
+{
+  "name": "distributor",
+  "productName": "Distributor",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Distributor Ramaputra (Chromium build)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "42.0.0",
+    "electron-builder": "26.8.1"
+  },
+  "allowScripts": {
+    "electron-winstaller": false
+  }
+}

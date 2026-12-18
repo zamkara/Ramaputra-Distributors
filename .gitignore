@@ -25,3 +25,8 @@ desktop/target/
 desktop/gen/
 desktop/capabilities/
 desktop/permissions/
+
+# Desktop app, Chromium build (Electron)
+electron/node_modules/
+electron/out/
+electron/config.json

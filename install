@@ -1,19 +1,106 @@
 #!/bin/sh
 echo --% >/dev/null;: ' | out-null
 <#'
-# Installs the latest Distributor desktop app. One file for every system (it is a shell script and a PowerShell script at once):
+# Installs, or removes, the Distributor desktop app. One file for every system (it is a shell script and a PowerShell script at once):
 #   macOS, Linux:  curl -fsSL <this file's raw link> | sh        (or: wget -qO- <link> | sh)
 #   Windows:       irm <this file's raw link> | iex
-# It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64).
-# Settings (environment): DISTRIBUTOR_REPO (owner/name, default below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux),
-# DISTRIBUTOR_PACKAGE (a package already on disk, in place of the download), DISTRIBUTOR_DRY_RUN=1 (print the download link and stop).
+# To remove it completely (the app, its menu and login entries, its data): on macOS and Linux add `-s -- uninstall` after `sh`;
+# on Windows set $env:DISTRIBUTOR_ACTION='uninstall' before `irm`.
+# It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64). Every build,
+# whatever its engine, has one name and one identity, so there is only one app: installing another build replaces the first.
+# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium; electrobun), DISTRIBUTOR_REPO (owner/name, default
+# below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux), DISTRIBUTOR_PACKAGE (a package already on disk, in place of the
+# download), DISTRIBUTOR_DRY_RUN=1 (print the download link, or list what would be removed, and stop), DISTRIBUTOR_KEEP_DATA=1
+# (when removing: keep the app's data).
 set -eu
 
 repo=${DISTRIBUTOR_REPO:-zamkara/Ramaputra-Distributors}
 base=https://github.com/$repo/releases/latest/download
+id=id.co.ramaputra.dms
+dry=${DISTRIBUTOR_DRY_RUN:-}
+case ${1:-${DISTRIBUTOR_ACTION:-install}} in
+    install) action=install ;;
+    uninstall | remove) action=uninstall ;;
+    *) echo "install: unknown action: ${1:-}. Use: install or uninstall" >&2; exit 1 ;;
+esac
 
 fail() { echo "install: $*" >&2; exit 1; }
 
+# ---------------------------------------------------------------- uninstall
+if [ "$action" = uninstall ]; then
+    keep=${DISTRIBUTOR_KEEP_DATA:-}
+    found=0
+    # Only ever called with a path this file spells out, or the place its own symlink points to.
+    remove() {
+        if [ -e "$1" ] || [ -L "$1" ]; then
+            found=1
+            if [ -n "$dry" ]; then echo "would remove $1"; else rm -rf "$1" && echo "removed $1"; fi
+        fi
+    }
+    data() { [ -n "$keep" ] || remove "$1"; }
+
+    if [ -z "$dry" ]; then
+        if [ "$(uname -s)" = Darwin ]; then osascript -e 'tell application "Distributor" to quit' >/dev/null 2>&1 || true; fi
+        pkill -x distributor >/dev/null 2>&1 || true
+        pkill -x Distributor >/dev/null 2>&1 || true
+    fi
+
+    if [ "$(uname -s)" = Darwin ]; then
+        lib=$HOME/Library
+        remove "${DISTRIBUTOR_APP_DIR:-/Applications}/Distributor.app"
+        remove /Applications/Distributor.app
+        remove "$HOME/Applications/Distributor.app"
+        for name in "$id" Distributor; do
+            data "$lib/Application Support/$name"
+            data "$lib/Caches/$name"
+            data "$lib/WebKit/$name"
+            data "$lib/HTTPStorages/$name"
+            data "$lib/HTTPStorages/$name.binarycookies"
+            data "$lib/Saved Application State/$name.savedState"
+            data "$lib/Preferences/$name.plist"
+            data "$lib/Logs/$name"
+        done
+        [ -n "$dry" ] || defaults delete "$id" >/dev/null 2>&1 || true
+    else
+        share=${XDG_DATA_HOME:-$HOME/.local/share}
+        config=${XDG_CONFIG_HOME:-$HOME/.config}
+        cache=${XDG_CACHE_HOME:-$HOME/.cache}
+        bin=$HOME/.local/bin
+        # Where the command points is where it was unpacked, even when DISTRIBUTOR_APP_DIR put it elsewhere.
+        if [ -L "$bin/distributor" ]; then
+            target=$(readlink "$bin/distributor" 2>/dev/null || true)
+            case $target in */distributor.app/bin/distributor) remove "${target%/bin/distributor}" ;; esac
+        fi
+        remove "${DISTRIBUTOR_APP_DIR:-$HOME/.local}/distributor.app"
+        remove "$HOME/.local/distributor.app"
+        remove "$bin/distributor"
+        remove "$share/applications/$id.desktop"
+        remove "$config/autostart/distributor-worker.desktop"
+        remove "$config/autostart/distributor.desktop"
+        for size in 32x32 128x128 256x256 512x512; do remove "$share/icons/hicolor/$size/apps/distributor.png"; done
+        for name in "$id" Distributor; do
+            data "$share/$name"
+            data "$cache/$name"
+            data "$config/$name"
+        done
+        if [ -z "$dry" ] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$share/applications" >/dev/null 2>&1 || true
+        fi
+        # A package from the .deb or .rpm needs the system's own tool and root; it is told, not touched.
+        if command -v dpkg >/dev/null 2>&1 && dpkg -s distributor >/dev/null 2>&1; then
+            found=1; echo "The .deb package is installed too. Remove it with: sudo apt remove distributor"
+        elif command -v rpm >/dev/null 2>&1 && rpm -q distributor >/dev/null 2>&1; then
+            found=1; echo "The .rpm package is installed too. Remove it with: sudo dnf remove distributor"
+        fi
+    fi
+
+    if [ "$found" = 0 ]; then echo "Distributor is not installed."
+    elif [ -n "$dry" ]; then echo "Nothing was removed (a dry run)."
+    else echo "Distributor is removed."; fi
+    exit 0
+fi
+
+# ------------------------------------------------------------------ install
 get() {
     if command -v curl >/dev/null 2>&1; then curl -fL --progress-bar "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --show-progress "$1" -O "$2"
@@ -26,13 +113,20 @@ case $(uname -m) in
     *) fail "this CPU is not supported: $(uname -m)" ;;
 esac
 
+# The WebKit build keeps the names it has always had; the others carry their engine's name.
+case ${DISTRIBUTOR_ENGINE:-webkit} in
+    webkit) engine= ;;
+    chromium | electrobun) engine=-$DISTRIBUTOR_ENGINE ;;
+    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit, chromium or electrobun" ;;
+esac
+
 case $(uname -s) in
-    Darwin) name=distributor-ramaputra-macos-$arch.dmg ;;
-    Linux) name=distributor-ramaputra-linux-$arch.tar.gz ;;
+    Darwin) name=distributor-ramaputra-macos-$arch$engine.dmg ;;
+    Linux) name=distributor-ramaputra-linux-$arch$engine.tar.gz ;;
     *) fail "on Windows, use PowerShell: irm <link> | iex" ;;
 esac
 url=$base/$name
-if [ -n "${DISTRIBUTOR_DRY_RUN:-}" ]; then echo "$url"; exit 0; fi
+if [ -n "$dry" ]; then echo "$url"; exit 0; fi
 
 tmp=$(mktemp -d)
 mnt=
@@ -63,7 +157,8 @@ if [ "$(uname -s)" = Darwin ]; then
     xattr -dr com.apple.quarantine "$dest/Distributor.app" 2>/dev/null || true
     echo "Distributor is installed in $dest. Open it from there or from Launchpad."
 else
-    # Unpacked as Zed's is, into ~/.local/distributor.app (no root), and it runs on the system's own WebKitGTK and GTK.
+    # Unpacked as Zed's is, into ~/.local/distributor.app (no root), and it runs on the system's own WebKitGTK and GTK
+    # (the Chromium and Electrobun builds bring their own engine).
     prefix=${DISTRIBUTOR_APP_DIR:-$HOME/.local}
     bin=$HOME/.local/bin
     apps=$HOME/.local/share/applications
@@ -86,7 +181,7 @@ else
     sed -e "s|^TryExec=distributor|TryExec=$app/bin/distributor|" \
         -e "s|^Exec=distributor|Exec=$app/bin/distributor|" \
         -e "s|^Icon=distributor|Icon=$app/share/icons/hicolor/512x512/apps/distributor.png|" \
-        "$app/share/applications/id.co.ramaputra.dms.desktop" >"$apps/id.co.ramaputra.dms.desktop"
+        "$app/share/applications/$id.desktop" >"$apps/$id.desktop"
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
     echo "Distributor is installed. Open it from the applications menu, or run: distributor"
     case ":$PATH:" in *":$bin:"*) ;; *) echo "($bin is not in your PATH yet.)" ;; esac
@@ -98,20 +193,98 @@ if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     throw 'On macOS or Linux, use: curl -fsSL <link> | sh'
 }
 $repo = if ($env:DISTRIBUTOR_REPO) { $env:DISTRIBUTOR_REPO } else { 'zamkara/Ramaputra-Distributors' }
-$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
-$name = "distributor-ramaputra-windows-$arch-setup.exe"
-$url = "https://github.com/$repo/releases/latest/download/$name"
-if ($env:DISTRIBUTOR_DRY_RUN) {
-    Write-Output $url
+$id = 'id.co.ramaputra.dms'
+$dry = [bool]$env:DISTRIBUTOR_DRY_RUN
+$action = if ($env:DISTRIBUTOR_ACTION) { $env:DISTRIBUTOR_ACTION } else { 'install' }
+if ($action -notin 'install', 'uninstall', 'remove') { throw "Unknown action: $action. Use: install or uninstall" }
+
+# The installer registered the app under its name; its own uninstaller does the removal, and runs here, where it lives
+# (`_?=` keeps it from copying itself away and returning at once). True if there was one.
+function Uninstall-App {
+    $keys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $entries = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -eq 'Distributor' -and $_.UninstallString })
+    foreach ($entry in $entries) {
+        $uninstaller = ($entry.UninstallString -replace '^"?([^"]+?)"?(\s.*)?$', '$1')
+        $folder = Split-Path -Parent $uninstaller
+        if ($dry) { Write-Output "would run $uninstaller" }
+        elseif (Test-Path -LiteralPath $uninstaller) {
+            Get-Process -Name 'distributor', 'Distributor' -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Process -FilePath $uninstaller -ArgumentList '/S', "_?=$folder" -Wait
+            Write-Output "ran $uninstaller"
+            if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+        }
+    }
+    return ($entries.Count -gt 0)
+}
+
+if ($action -ne 'install') {
+    # ------------------------------------------------------------ uninstall
+    $keep = [bool]$env:DISTRIBUTOR_KEEP_DATA
+    $found = $false
+
+    function Remove-Path([string]$path) {
+        if (Test-Path -LiteralPath $path) {
+            $script:found = $true
+            if ($dry) { Write-Output "would remove $path" }
+            else { Remove-Item -LiteralPath $path -Recurse -Force; Write-Output "removed $path" }
+        }
+    }
+
+    if (-not $dry) {
+        Get-Process -Name 'distributor', 'Distributor' -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
+
+    if (Uninstall-App) { $found = $true }
+
+    # The login entry of the notification worker, and what the installer may have left.
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    foreach ($entryName in 'DistributorNotifications', 'Distributor') {
+        if (Get-ItemProperty -Path $run -Name $entryName -ErrorAction SilentlyContinue) {
+            $found = $true
+            if ($dry) { Write-Output "would remove the login entry $entryName" }
+            else { Remove-ItemProperty -Path $run -Name $entryName; Write-Output "removed the login entry $entryName" }
+        }
+    }
+    Remove-Path (Join-Path $env:LOCALAPPDATA 'Distributor')
+    Remove-Path (Join-Path $env:LOCALAPPDATA 'Programs\Distributor')
+    Remove-Path (Join-Path $env:ProgramFiles 'Distributor')
+    Remove-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Distributor.lnk')
+    if (-not $keep) {
+        foreach ($folder in $env:APPDATA, $env:LOCALAPPDATA) {
+            Remove-Path (Join-Path $folder $id)
+            Remove-Path (Join-Path $folder 'Distributor')
+        }
+    }
+
+    if (-not $found) { Write-Output 'Distributor is not installed.' }
+    elseif ($dry) { Write-Output 'Nothing was removed (a dry run).' }
+    else { Write-Output 'Distributor is removed.' }
 } else {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $ProgressPreference = 'SilentlyContinue'
-    $file = Join-Path ([System.IO.Path]::GetTempPath()) $name
-    Write-Output "Downloading $name"
-    Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
-    # Taken from here and not by a browser, and unblocked in any case, so SmartScreen has nothing to warn about.
-    Unblock-File -Path $file
-    Start-Process -FilePath $file -ArgumentList '/S' -Wait
-    Remove-Item -Path $file -Force
-    Write-Output 'Distributor is installed. Open it from the Start menu.'
+    # -------------------------------------------------------------- install
+    $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+    $engine = if ($env:DISTRIBUTOR_ENGINE) { $env:DISTRIBUTOR_ENGINE } else { 'webkit' }
+    if ($engine -notin 'webkit', 'chromium', 'electrobun') { throw "Unknown engine: $engine. Use: webkit, chromium or electrobun" }
+    # The WebKit build keeps the names it has always had; the others carry their engine's name.
+    $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
+    $name = "distributor-ramaputra-windows-$arch$suffix-setup.exe"
+    $url = "https://github.com/$repo/releases/latest/download/$name"
+    if ($dry) {
+        Write-Output $url
+    } else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        $file = Join-Path ([System.IO.Path]::GetTempPath()) $name
+        Write-Output "Downloading $name"
+        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+        # Taken from here and not by a browser, and unblocked in any case, so SmartScreen has nothing to warn about.
+        Unblock-File -Path $file
+        # Another build of the app (another engine) is replaced, not kept beside it; its data stays.
+        [void](Uninstall-App)
+        Start-Process -FilePath $file -ArgumentList '/S' -Wait
+        Remove-Item -Path $file -Force
+        Write-Output 'Distributor is installed. Open it from the Start menu.'
+    }
 }

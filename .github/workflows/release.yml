@@ -76,9 +76,8 @@ jobs:
       - name: Validate scripts and signing tests
         run: |
           bash -n build-android.sh build-ios.sh build-desktop.sh ios/ci-release.sh version.env
-          # `install` and `uninstall` are also PowerShell after its `exit`: only the shell part is checked here
+          # `install` is also PowerShell after its `exit`: only the shell part is checked here
           sed '/^#>/,$d' install | sh -n
-          sed '/^#>/,$d' uninstall | sh -n
           python3 -m unittest discover -s tests -v
 
   android:
@@ -174,10 +173,18 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version_name }}
 
+  chromium:
+    name: Chromium packages
+    needs: prepare
+    uses: ./.github/workflows/chromium.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.prepare.outputs.version_name }}
+
   release:
     name: Publish one release
-    # Android and iOS decide the release; a desktop package that failed is left out, never blocks it.
-    needs: [prepare, android, ios, desktop]
+    # Android and iOS decide the release; a desktop package (of any engine) that failed is left out, never blocks it.
+    needs: [prepare, android, ios, desktop, chromium]
     if: ${{ !cancelled() && needs.android.result == 'success' && needs.ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -244,7 +251,7 @@ jobs:
             echo "Android, iOS and desktop — version $VERSION_NAME ($VERSION_CODE)"
             echo
             echo "Android APK is signed. The iOS IPA is unsigned and requires signing before installation on an iPhone."
-            echo "The desktop packages (macOS, Windows, Linux; arm64 and x64) are unsigned: macOS and Windows warn before opening them."
+            echo "The desktop packages (macOS, Windows, Linux; arm64 and x64; the WebKit build and the experimental Chromium build, -chromium) are unsigned: macOS and Windows warn before opening them."
             echo
             git log --reverse --pretty=format:'- %s' "$range"
             echo
