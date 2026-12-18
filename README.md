@@ -26,6 +26,20 @@ The Android shell never uses the WebView's session for fetching. Signing out cle
 
 Only the website's own host gets the native bridges (push, share, system bars, saving files) and the location. The apps beside it, which the backend lists on the website's Home, live under the website's domain, one label up from its host (a host `a.b.c.d` has `b.c.d`), and **open inside the app** with none of those bridges. Every other link opens in the system browser, as before. A host with fewer than four labels has no such domain, as dropping its first label could leave a public suffix. The domain is worked out from `RPD_UPSTREAM_URL` at run time, never written in the code: `familyOf` and `inFamily` in `src/MainActivity.java` on Android, `family` in `ios/App.swift` on iOS, checked as a table by `tests/FamilyCheck.java`.
 
+## Updates
+
+The Android and desktop apps update themselves, so nobody goes back to this repository. Each release carries `latest.json` (the version, the version code and each package's SHA-256, written by the release workflow). An app reads it from the latest release shortly after it opens and every six hours, and the website's dialog (its `useAppUpdate`) offers a newer version in the page's language; the person says Update (or Later), and the app does the rest:
+
+| | How it installs |
+|---|---|
+| Android | downloads `distributor-ramaputra.apk`, checks the hash and gives it to the system's installer (`PackageInstaller`), which checks that it carries this app's signing key and asks once. The first time, the settings that let this app install packages open (`REQUEST_INSTALL_PACKAGES`) |
+| macOS | mounts the `.dmg`, copies its app beside the old one and swaps them, then restarts |
+| Linux | unpacks the `.tar.gz` over `~/.local/distributor.app` and restarts. A copy installed by `.deb` or `.rpm` says so and is left to the package manager |
+| Windows | runs the installer silently once the app has quit, then opens the app again (untried) |
+| iOS | cannot: Apple allows no app to install itself outside its stores, and the IPA is unsigned. It waits for a signed build, or AltStore |
+
+The hash proves the file arrived whole, not who made it: it is read from the same release, over HTTPS. A signed update (a key kept in the repository's secrets) would prove that too; not yet. The first release with this is the first that can update itself: older apps are installed again once (the `install` script), and update from then on. `RELEASE_REPO` in `version.env` names the repository the apps look in.
+
 ## Production release
 
 A push to `main`, or **Actions → Build & release → Run workflow** on `main`, runs the complete release:

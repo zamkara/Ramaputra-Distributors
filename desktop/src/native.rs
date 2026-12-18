@@ -98,8 +98,6 @@ fn answer(request: u64) -> Value {
 
 /// One message from `window.NativePush.postMessage`; `Some` is what goes back as the `rpd-push` event.
 pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
     let request = message["request"].as_u64().unwrap_or(0);
     let text = |key: &str| message[key].as_str().unwrap_or("");
     match message["action"].as_str()? {
@@ -123,6 +121,19 @@ pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
             message["latestId"].as_u64().unwrap_or(0),
         ),
         "disconnect" => crate::push::clear(),
+        // The page asks whether there is a newer release, and for it to be installed (`update.rs`).
+        "update-check" => {
+            let version = app.package_info().version.to_string();
+            return Some(
+                serde_json::json!({ "request": request, "update": crate::update::check(&version) }),
+            );
+        }
+        "update-install" => {
+            let version = app.package_info().version.to_string();
+            return Some(
+                serde_json::json!({ "request": request, "update": crate::update::install(app, &version) }),
+            );
+        }
         "strings" => crate::download::set_title(text("saveCopy")),
         #[cfg(target_os = "macos")]
         "settings" | "app" => {

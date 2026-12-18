@@ -13,6 +13,29 @@ fn main() {
             );
             "http://localhost:3000".into()
         });
+    // The repository whose latest release the app updates from, given by `build-desktop.sh`.
+    println!("cargo:rerun-if-env-changed=RPD_RELEASE_REPO");
+    let repo = env::var("RPD_RELEASE_REPO")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            assert!(
+                env::var("PROFILE").as_deref() != Ok("release"),
+                "Set RPD_RELEASE_REPO"
+            );
+            "owner/repo".into()
+        });
+    println!("cargo:rustc-env=RPD_RELEASE_REPO={repo}");
+    // Only a test of the updater points this elsewhere than GitHub.
+    println!("cargo:rerun-if-env-changed=RPD_RELEASE_BASE");
+    let base = env::var("RPD_RELEASE_BASE")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "https://github.com".into());
+    println!(
+        "cargo:rustc-env=RPD_RELEASE_BASE={}",
+        base.trim_end_matches('/')
+    );
     let origin = home.trim_end_matches('/');
     println!("cargo:rustc-env=RPD_UPSTREAM_URL={origin}");
     let capability = serde_json::json!({

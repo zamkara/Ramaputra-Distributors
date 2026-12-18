@@ -7,6 +7,7 @@ mod download;
 mod macos;
 mod native;
 mod push;
+mod update;
 
 use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};

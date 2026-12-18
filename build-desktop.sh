@@ -12,6 +12,8 @@ if [[ -z "${CI:-}" && -f "$root/.env" ]]; then
 fi
 source "$root/version.env"
 version_name=${RPD_VERSION_NAME:-$VERSION_NAME}
+# The repository the app looks in for its updates.
+export RPD_RELEASE_REPO=${RPD_RELEASE_REPO:-${GITHUB_REPOSITORY:-$RELEASE_REPO}}
 : "${RPD_UPSTREAM_URL:?Set RPD_UPSTREAM_URL}"
 command -v cargo-tauri >/dev/null || { echo "Install the Tauri CLI: cargo install tauri-cli --version '^2' --locked" >&2; exit 1; }
 

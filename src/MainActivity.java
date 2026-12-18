@@ -499,6 +499,12 @@ public final class MainActivity extends Activity {
             case "test":
                 Push.test(this, message.getString("title"), message.getString("body"));
                 break;
+            case "update-check":
+                answerUpdate(message.getLong("request"), false);
+                break;
+            case "update-install":
+                answerUpdate(message.getLong("request"), true);
+                break;
             case "app":
                 // The app's own settings page: unused-app pausing and battery use are both there.
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -507,6 +513,23 @@ public final class MainActivity extends Activity {
             default:
                 break;
         }
+    }
+
+    /** The website's update dialog (app/composables/useAppUpdate.ts) asks; the work is off the main thread (Update.java). */
+    private void answerUpdate(long request, boolean install) {
+        new Thread(() -> {
+            JSONObject update = install ? Update.install(getApplicationContext()) : Update.check();
+            runOnUiThread(() -> {
+                if (webView == null) return;
+                try {
+                    JSONObject answer = new JSONObject().put("request", request).put("update", update);
+                    webView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('rpd-push',{detail:" + answer + "}))", null);
+                } catch (org.json.JSONException ignored) {
+                    // These values always serialise.
+                }
+            });
+        }, "update").start();
     }
 
     private void answerPush(long request) {

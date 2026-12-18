@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Updates: the APK of the latest release is handed to the system installer (Update.java) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -26,6 +28,9 @@
             </intent-filter>
             <!-- RPD_IN_APP_URLS: build-android.sh puts the app-link filter here (in-app-urls.py) -->
         </activity>
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
         <service
             android:name=".PushJob"
             android:permission="android.permission.BIND_JOB_SERVICE" />

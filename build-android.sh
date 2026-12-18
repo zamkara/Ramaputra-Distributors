@@ -13,6 +13,8 @@ platform=${ANDROID_PLATFORM:-android-37.0}
 source "$root/version.env"
 version_code=${RPD_VERSION_CODE:-$VERSION_CODE}
 version_name=${RPD_VERSION_NAME:-$VERSION_NAME}
+# The repository the app looks in for its updates.
+release_repo=${RPD_RELEASE_REPO:-${GITHUB_REPOSITORY:-$RELEASE_REPO}}
 jar="$sdk/platforms/$platform/android.jar"
 [[ -f "$jar" ]] || { echo "Android SDK platform $platform diperlukan." >&2; exit 1; }
 : "${RPD_UPSTREAM_URL:?Set RPD_UPSTREAM_URL}"
@@ -38,6 +40,8 @@ package id.co.ramaputra.dms;
 final class BuildConfig {
     static final String HOME = "$upstream_home";
     static final String HOST = "$upstream_host";
+    static final String RELEASE_REPO = "$release_repo";
+    static final int VERSION_CODE = $version_code;
     static final String[] IN_APP = { $in_app_java };
 }
 EOF

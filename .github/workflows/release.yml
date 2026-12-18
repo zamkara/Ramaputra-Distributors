@@ -215,6 +215,20 @@ jobs:
           mv release/app-release.apk release/distributor-ramaputra.apk
           mv release/app-unsigned.ipa release/distributor-ramaputra.ipa
           ls -l release
+      - name: Write the manifest the apps update from
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, hashlib, json, os
+          assets = {}
+          for path in sorted(glob.glob("release/distributor-ramaputra*")):
+              with open(path, "rb") as file:
+                  assets[os.path.basename(path)] = {"sha256": hashlib.sha256(file.read()).hexdigest(), "size": os.path.getsize(path)}
+          manifest = {"version": os.environ["VERSION_NAME"], "versionCode": int(os.environ["VERSION_CODE"]), "assets": assets}
+          with open("release/latest.json", "w") as file:
+              json.dump(manifest, file, indent=2)
+          PY
+          cat release/latest.json
       - name: Collect changes since the previous release
         run: |
           set -euo pipefail
@@ -239,7 +253,7 @@ jobs:
           set -euo pipefail
           # gh creates a draft, uploads all assets, then publishes it.
           shopt -s nullglob
-          assets=(release/distributor-ramaputra.apk release/distributor-ramaputra.ipa release/distributor-ramaputra-*)
+          assets=(release/distributor-ramaputra.apk release/distributor-ramaputra.ipa release/distributor-ramaputra-* release/latest.json)
           gh release create "v$VERSION_NAME" \
             --target "$GITHUB_SHA" \
             --title "Distributor Ramaputra $VERSION_NAME ($VERSION_CODE)" \
