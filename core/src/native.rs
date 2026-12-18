@@ -122,7 +122,7 @@ pub fn handle(host: &dyn crate::Host, message: &Value) -> Option<Value> {
         // The page asks whether there is a newer release, and for it to be installed (`update.rs`).
         "update-check" => {
             return Some(
-                serde_json::json!({ "request": request, "update": crate::update::check(&host.version()) }),
+                serde_json::json!({ "request": request, "update": crate::update::check(host.engine(), &host.version()) }),
             );
         }
         "update-install" => {

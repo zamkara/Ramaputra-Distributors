@@ -30,7 +30,7 @@ fn url(name: &str) -> String {
 }
 
 /// The package of this system and CPU, as the release names it.
-fn package_name() -> Option<String> {
+fn package_name(engine: &str) -> Option<String> {
     let cpu = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
@@ -42,7 +42,9 @@ fn package_name() -> Option<String> {
         "linux" => ("linux", ".tar.gz"),
         _ => return None,
     };
-    Some(format!("distributor-ramaputra-{system}-{cpu}{extension}"))
+    // The WebKit build keeps the names it has always had; the others carry their engine's name.
+    let engine = if engine.is_empty() { String::new() } else { format!("-{engine}") };
+    Some(format!("distributor-ramaputra-{system}-{cpu}{engine}{extension}"))
 }
 
 /// `1.0.25` is newer than `1.0.9`: the parts are numbers, not text.
@@ -69,8 +71,8 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-fn latest() -> Option<Release> {
-    let name = package_name()?;
+fn latest(engine: &str) -> Option<Release> {
+    let name = package_name(engine)?;
     let mut response = agent(TIMEOUT).get(&url("latest.json")).call().ok()?;
     let manifest: Value = response
         .body_mut()
@@ -86,8 +88,8 @@ fn latest() -> Option<Release> {
 }
 
 /// `update-check`: `available` (with the version), `current`, or `error` (offline, or no manifest).
-pub fn check(current: &str) -> Value {
-    match latest() {
+pub fn check(engine: &str, current: &str) -> Value {
+    match latest(engine) {
         Some(release) if newer(&release.version, current) => {
             json!({ "state": "available", "version": release.version })
         }
@@ -125,7 +127,7 @@ impl Place {
 /// `update-install`: downloads, checks and installs; the app then restarts, so an answer comes back only when it did not work:
 /// `managed` (a package manager's copy), `current`, or `error`.
 pub fn install(host: &dyn crate::Host, current: &str) -> Value {
-    let Some(release) = latest().filter(|release| newer(&release.version, current)) else {
+    let Some(release) = latest(host.engine()).filter(|release| newer(&release.version, current)) else {
         return json!({ "state": "current" });
     };
     let Some(place) = std::env::current_exe().ok().and_then(|exe| Place::of(&exe)) else {
@@ -330,7 +332,7 @@ mod tests {
 
     #[test]
     fn this_system_has_a_package_name() {
-        let name = package_name().expect("a supported system");
+        let name = package_name("").expect("a supported system");
         assert!(name.starts_with("distributor-ramaputra-"));
     }
 

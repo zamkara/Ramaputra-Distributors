@@ -75,7 +75,7 @@ jobs:
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
       - name: Validate scripts and signing tests
         run: |
-          bash -n build-android.sh build-ios.sh build-desktop.sh ios/ci-release.sh version.env
+          bash -n build-android.sh build-ios.sh build-desktop.sh rust/build.sh ios/ci-release.sh version.env
           # `install` is also PowerShell after its `exit`: only the shell part is checked here
           sed '/^#>/,$d' install | sh -n
           python3 -m unittest discover -s tests -v
@@ -181,10 +181,18 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version_name }}
 
+  rust:
+    name: Rust packages
+    needs: prepare
+    uses: ./.github/workflows/rust.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.prepare.outputs.version_name }}
+
   release:
     name: Publish one release
     # Android and iOS decide the release; a desktop package (of any engine) that failed is left out, never blocks it.
-    needs: [prepare, android, ios, desktop, chromium]
+    needs: [prepare, android, ios, desktop, chromium, rust]
     if: ${{ !cancelled() && needs.android.result == 'success' && needs.ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -251,7 +259,7 @@ jobs:
             echo "Android, iOS and desktop — version $VERSION_NAME ($VERSION_CODE)"
             echo
             echo "Android APK is signed. The iOS IPA is unsigned and requires signing before installation on an iPhone."
-            echo "The desktop packages (macOS, Windows, Linux; arm64 and x64; the WebKit build and the experimental Chromium build, -chromium) are unsigned: macOS and Windows warn before opening them."
+            echo "The desktop packages (macOS, Windows, Linux; arm64 and x64; the WebKit build, the experimental Chromium build, -chromium, and the thin Rust build, -rust) are unsigned: macOS and Windows warn before opening them."
             echo
             git log --reverse --pretty=format:'- %s' "$range"
             echo

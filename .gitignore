@@ -34,3 +34,4 @@ electron/config.json
 # Shared core and the thin Rust shell
 core/target/
 rust/target/
+rust/out/

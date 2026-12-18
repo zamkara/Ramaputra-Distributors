@@ -49,6 +49,9 @@ impl Host for WryHost {
     fn version(&self) -> String {
         VERSION.to_owned()
     }
+    fn engine(&self) -> &'static str {
+        "rust"
+    }
     fn print(&self) {
         self.send(Message::Print);
     }

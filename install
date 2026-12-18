@@ -8,7 +8,7 @@ echo --% >/dev/null;: ' | out-null
 # on Windows set $env:DISTRIBUTOR_ACTION='uninstall' before `irm`.
 # It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64). Every build,
 # whatever its engine, has one name and one identity, so there is only one app: installing another build replaces the first.
-# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium), DISTRIBUTOR_REPO (owner/name, default
+# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium; rust), DISTRIBUTOR_REPO (owner/name, default
 # below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux), DISTRIBUTOR_PACKAGE (a package already on disk, in place of the
 # download), DISTRIBUTOR_DRY_RUN=1 (print the download link, or list what would be removed, and stop), DISTRIBUTOR_KEEP_DATA=1
 # (when removing: keep the app's data).
@@ -116,8 +116,8 @@ esac
 # The WebKit build keeps the names it has always had; the others carry their engine's name.
 case ${DISTRIBUTOR_ENGINE:-webkit} in
     webkit) engine= ;;
-    chromium) engine=-$DISTRIBUTOR_ENGINE ;;
-    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit or chromium" ;;
+    chromium | rust) engine=-$DISTRIBUTOR_ENGINE ;;
+    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit, chromium or rust" ;;
 esac
 
 case $(uname -s) in
@@ -266,7 +266,7 @@ if ($action -ne 'install') {
     # -------------------------------------------------------------- install
     $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
     $engine = if ($env:DISTRIBUTOR_ENGINE) { $env:DISTRIBUTOR_ENGINE } else { 'webkit' }
-    if ($engine -notin 'webkit', 'chromium') { throw "Unknown engine: $engine. Use: webkit or chromium" }
+    if ($engine -notin 'webkit', 'chromium', 'rust') { throw "Unknown engine: $engine. Use: webkit, chromium or rust" }
     # The WebKit build keeps the names it has always had; the others carry their engine's name.
     $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
     $name = "distributor-ramaputra-windows-$arch$suffix-setup.exe"

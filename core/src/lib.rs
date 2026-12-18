@@ -24,6 +24,10 @@ pub const IN_APP_URLS: &str = env!("RPD_IN_APP_URLS");
 pub trait Host: Send + Sync {
     /// The app's version, as the shell was built.
     fn version(&self) -> String;
+    /// The build's own name in its package names (`rust`), empty for the default WebKit build.
+    fn engine(&self) -> &'static str {
+        ""
+    }
     /// The system's print panel (macOS only: the other web views have `window.print()`).
     fn print(&self);
     /// Runs on the thread the system's UI wants (macOS asks for the location from it).
