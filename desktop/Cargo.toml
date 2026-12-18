@@ -18,7 +18,8 @@ dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
-tauri = { version = "2.13.1", features = ["macos-private-api"] }
+# devtools: the web inspector in the release too (Shift + right click, Inspect Element), to find what a user cannot show.
+tauri = { version = "2.13.1", features = ["macos-private-api", "devtools"] }
 tauri-plugin-dialog = "2"
 ureq = { version = "3", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }

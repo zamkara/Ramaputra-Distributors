@@ -78,6 +78,12 @@ function open() {
     event.preventDefault()
     if (/^(mailto|tel):/.test(url)) shell.openExternal(url)
   })
+  // The web inspector, to find what a user cannot show: F12, Ctrl+Shift+I (Cmd+Option+I on macOS).
+  contents.on('before-input-event', (_event, input) => {
+    const key = input.key.toLowerCase()
+    const inspector = input.key === 'F12' || (key === 'i' && (process.platform === 'darwin' ? input.meta && input.alt : input.control && input.shift))
+    if (input.type === 'keyDown' && inspector) contents.toggleDevTools()
+  })
   window.once('ready-to-show', () => window.show())
   window.loadURL(config.url)
   return window
