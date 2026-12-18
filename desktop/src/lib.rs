@@ -1,57 +1,19 @@
-//! Distributor desktop app: a native window around the website (`RPD_UPSTREAM_URL`, set at build time, as for Android
-//! and iOS). Nothing of the server, and no secret, is in the app. What a browser would ask the user for is the
-//! system's job here, and goes through `native.rs`.
+//! Distributor desktop app, Tauri build: a native window around the website (`RPD_UPSTREAM_URL`, set at build time, as for
+//! Android and iOS). What the shells share is in `distributor-core` (`core/`); this makes the window and answers its `Host`.
 
 mod download;
-mod links;
-#[cfg(target_os = "macos")]
-mod macos;
-mod native;
-mod push;
-mod update;
 
+use distributor_core::{agent, links, native, push, trace, Host, SHELL_JS, UPSTREAM};
 use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// Names the shell to the website (`desktopAgent`, `materialAgent` in the web repo's `app/utils/push.ts`), which renders per
-/// shell: `DistributorMaterial` says the window is see-through, so the page leaves its base colours to the system.
-fn user_agent(version: &str) -> String {
-    // The system's own, as its web view says it: claiming another system's would make the page assume its keys and ways.
-    #[cfg(target_os = "macos")]
-    let system = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15".to_owned();
-    #[cfg(target_os = "windows")]
-    let system = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0".to_owned();
-    #[cfg(target_os = "linux")]
-    let system = format!(
-        "Mozilla/5.0 (X11; Linux {}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-        std::env::consts::ARCH
-    );
-    let material = if material() {
-        " DistributorMaterial"
-    } else {
-        ""
-    };
-    format!("{system} DistributorDesktop/{version}{material}")
-}
-
-/// Whether the system paints behind the page: only on macOS, where the window is see-through with the sidebar material.
-/// Windows and Linux keep the page's own colours, which suit their windows.
-fn material() -> bool {
-    cfg!(target_os = "macos")
-}
-
-/// The page may use the camera, the microphone and the location, as the app's own, only while it is the website this app is
-/// made for; the system still asks the user where it has such a gate (macOS), or has its privacy settings (Windows).
-/// Without this WebKitGTK refuses all three on Linux.
+/// Without this WebKitGTK refuses the camera, the microphone and the location on Linux; the system still asks the user where
+/// it has such a gate (macOS), or has its privacy settings (Windows).
 fn permission(webview: tauri::Webview, kind: PermissionKind) -> PermissionResponse {
-    let site = env!("RPD_UPSTREAM_URL").parse::<Url>().ok();
-    let here = webview.url().ok();
-    let trusted =
-        matches!((site, here), (Some(site), Some(here)) if site.origin() == here.origin());
     match kind {
         PermissionKind::Camera | PermissionKind::Microphone | PermissionKind::Geolocation
-            if trusted =>
+            if agent::trusted(webview.url().ok().as_ref()) =>
         {
             PermissionResponse::Allow
         }
@@ -76,14 +38,44 @@ fn lock_zoom(window: &tauri::WebviewWindow) {
     });
 }
 
+/// What the shared bridge asks of this window.
+struct TauriHost(tauri::AppHandle);
+
+impl Host for TauriHost {
+    fn version(&self) -> String {
+        self.0.package_info().version.to_string()
+    }
+    fn print(&self) {
+        if let Some(window) = self.0.get_webview_window("main") {
+            let _ = window.print();
+        }
+    }
+    fn on_main_thread(&self, job: fn()) {
+        let _ = self.0.run_on_main_thread(job);
+    }
+    fn exit(&self) {
+        self.0.exit(0);
+    }
+    fn restart(&self) {
+        self.0.restart();
+    }
+}
+
 /// Runs on a worker thread (async), because answering may wait for the user at a system dialog.
 #[tauri::command]
 async fn native(app: tauri::AppHandle, message: Value) -> Option<Value> {
-    tauri::async_runtime::spawn_blocking(move || native::handle(&app, &message))
+    tauri::async_runtime::spawn_blocking(move || native::handle(&TauriHost(app), &message))
         .await
         .ok()
         .flatten()
 }
+
+/// The bridge this shell gives `shell.js` (`window.__RPD_SHELL__`): Tauri's own commands.
+const TAURI_SHELL: &str = r#"window.__RPD_SHELL__ = {
+  native: (message) => window.__TAURI_INTERNALS__.invoke('native', { message }),
+  drag: () => window.__TAURI_INTERNALS__.invoke('plugin:window|start_dragging').catch(() => {}),
+  maximize: () => window.__TAURI_INTERNALS__.invoke('plugin:window|toggle_maximize').catch(() => {}),
+}"#;
 
 /// `distributor --worker`: only the notifications worker, with no window, started at login (`push.rs`).
 pub fn worker() -> ! {
@@ -91,26 +83,28 @@ pub fn worker() -> ! {
 }
 
 pub fn run() {
+    distributor_core::warm();
+    trace::step("run");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![native])
         .setup(|app| {
             // The worker that fetches the account's notifications while the app is open (`push.rs`).
-            std::thread::spawn(push::run);
+            std::thread::spawn(|| push::run_after(std::time::Duration::from_secs(5)));
             #[cfg(target_os = "macos")]
-            macos::install_notification_delegate();
-            let url = env!("RPD_UPSTREAM_URL").parse().expect("RPD_UPSTREAM_URL");
+            distributor_core::macos::install_notification_delegate();
+            trace::step("setup");
+            let url = UPSTREAM.parse().expect("RPD_UPSTREAM_URL");
             let handle = app.handle().clone();
             let script = format!(
-                "window.__DISTRIBUTOR_OS__ = '{}';\n{}",
-                std::env::consts::OS,
-                include_str!("shell.js")
+                "window.__DISTRIBUTOR_OS__ = '{}';\n{TAURI_SHELL}\n{SHELL_JS}",
+                std::env::consts::OS
             );
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Distributor")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 600.0)
-                .user_agent(&user_agent(&app.package_info().version.to_string()))
+                .user_agent(&agent::user_agent(&app.package_info().version.to_string(), agent::material()))
                 .initialization_script(script)
                 // window.open and target="_blank" go to the default browser, as in Safari's own links to other sites; the website's
                 // other apps and the single sign-on open in this window instead (`links.rs`), without the website's bridges.
@@ -136,7 +130,7 @@ pub fn run() {
                 .hidden_title(true);
             // See-through, with macOS's sidebar material behind the page; the page leaves its base colours off (the web repo's
             // `desktop-material.css`).
-            let builder = builder.transparent(material());
+            let builder = builder.transparent(agent::material());
             #[cfg(target_os = "macos")]
             let builder = builder.effects(
                 tauri::window::EffectsBuilder::new()
@@ -148,6 +142,7 @@ pub fn run() {
             lock_zoom(&builder.build()?);
             #[cfg(not(target_os = "linux"))]
             builder.build()?;
+            trace::step("window built");
             Ok(())
         })
         .run(tauri::generate_context!())

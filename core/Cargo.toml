@@ -1,0 +1,24 @@
+[package]
+name = "distributor-core"
+version = "0.0.0" # the app version is version.env's, given by the shells' build scripts
+edition = "2021"
+description = "What every desktop shell of Distributor shares: the bridge, notifications, updates, links and downloads."
+
+[dependencies]
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-core-location = "0.3.2"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSDictionary"] }
+objc2-user-notifications = "0.3.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify-rust = "4"

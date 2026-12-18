@@ -35,7 +35,7 @@ pub fn reveal(path: &std::path::Path) {
     }
     #[cfg(target_os = "linux")]
     {
-        let shown = tauri::Url::from_file_path(path).is_ok_and(|uri| {
+        let shown = url::Url::from_file_path(path).is_ok_and(|uri| {
             std::process::Command::new("dbus-send")
                 .args([
                     "--session",
@@ -97,7 +97,7 @@ fn answer(request: u64) -> Value {
 }
 
 /// One message from `window.NativePush.postMessage`; `Some` is what goes back as the `rpd-push` event.
-pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
+pub fn handle(host: &dyn crate::Host, message: &Value) -> Option<Value> {
     let request = message["request"].as_u64().unwrap_or(0);
     let text = |key: &str| message[key].as_str().unwrap_or("");
     match message["action"].as_str()? {
@@ -110,9 +110,7 @@ pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
         // macOS's web view has no window.print(); the others do.
         #[cfg(target_os = "macos")]
         "print" => {
-            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
-                let _ = window.print();
-            }
+            host.print();
         }
         "test" => crate::push::show(text("title"), text("body")),
         "save" => crate::push::save(
@@ -123,15 +121,13 @@ pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
         "disconnect" => crate::push::clear(),
         // The page asks whether there is a newer release, and for it to be installed (`update.rs`).
         "update-check" => {
-            let version = app.package_info().version.to_string();
             return Some(
-                serde_json::json!({ "request": request, "update": crate::update::check(&version) }),
+                serde_json::json!({ "request": request, "update": crate::update::check(&host.version()) }),
             );
         }
         "update-install" => {
-            let version = app.package_info().version.to_string();
             return Some(
-                serde_json::json!({ "request": request, "update": crate::update::install(app, &version) }),
+                serde_json::json!({ "request": request, "update": crate::update::install(host, &host.version()) }),
             );
         }
         "strings" => crate::download::set_title(text("saveCopy")),
@@ -142,7 +138,7 @@ pub fn handle(app: &tauri::AppHandle, message: &Value) -> Option<Value> {
         }
         #[cfg(target_os = "macos")]
         "location" => {
-            macos::location_settings(app);
+            macos::location_settings(host);
             return Some(serde_json::json!({ "refresh": true }));
         }
         #[cfg(not(target_os = "macos"))]

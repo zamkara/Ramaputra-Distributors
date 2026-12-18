@@ -30,3 +30,7 @@ desktop/permissions/
 electron/node_modules/
 electron/out/
 electron/config.json
+
+# Shared core and the thin Rust shell
+core/target/
+rust/target/

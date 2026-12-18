@@ -2,8 +2,8 @@
 window.NativePush = {
   postMessage(raw) {
     const message = JSON.parse(raw)
-    window.__TAURI_INTERNALS__
-      .invoke('native', { message })
+    window.__RPD_SHELL__
+      .native(message)
       .then((answer) => {
         if (answer?.refresh) window.dispatchEvent(new Event('focus')) // the permission may have changed: the page re-reads on focus
         else if (answer) window.dispatchEvent(new CustomEvent('rpd-push', { detail: answer }))
@@ -19,7 +19,6 @@ if (window.__DISTRIBUTOR_OS__ === 'macos') {
   const INTERACTIVE = 'a,button,input,textarea,select,summary,label,[contenteditable=true],[role=button],[role=menuitem],[role=tab],[role=combobox],[role=link],[role=switch],[role=checkbox]'
   // The web view has no printing of its own on macOS: the system's print panel, through the app.
   window.print = () => window.NativePush.postMessage(JSON.stringify({ action: 'print' }))
-  const invoke = (command) => window.__TAURI_INTERNALS__?.invoke(command).catch(() => {})
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style')
     // The first column (rail or sidebar) starts below the traffic lights; the content does, when it is the first column.
@@ -36,7 +35,9 @@ if (window.__DISTRIBUTOR_OS__ === 'macos') {
     'mousedown',
     (event) => {
       if (event.button !== 0 || event.clientY >= DRAG_ZONE || event.target.closest?.(INTERACTIVE)) return
-      invoke(event.detail === 2 ? 'plugin:window|toggle_maximize' : 'plugin:window|start_dragging')
+      const shell = window.__RPD_SHELL__
+      if (event.detail === 2) shell.maximize()
+      else shell.drag()
     },
     true,
   )

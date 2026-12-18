@@ -177,9 +177,9 @@ pub fn notifications_settings() {
 }
 
 /// The location toggle, the same way.
-pub fn location_settings(app: &tauri::AppHandle) {
+pub fn location_settings(host: &dyn crate::Host) {
     if location_state() == "prompt" {
-        let _ = app.run_on_main_thread(ask_location);
+        host.on_main_thread(ask_location);
     } else {
         open(LOCATION_PANE);
     }

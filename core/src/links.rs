@@ -4,7 +4,7 @@
 //! and permissions, which are the website's alone (`capabilities`, `permission`). Both are worked out from the build's
 //! settings, never written here.
 
-use tauri::Url;
+use url::Url;
 
 /// The domain the website's apps live under: its host less the first label; none under four labels, as dropping one could
 /// leave a public suffix and keep every site under it in the app.
@@ -39,7 +39,7 @@ pub fn in_app(url: &Url) -> bool {
     if url.scheme() != "https" || url.port().is_some() {
         return false;
     }
-    let site = env!("RPD_UPSTREAM_URL").parse::<Url>().ok();
+    let site = crate::UPSTREAM.parse::<Url>().ok();
     let family = site
         .as_ref()
         .and_then(Url::host_str)
@@ -48,7 +48,7 @@ pub fn in_app(url: &Url) -> bool {
         || listed(
             &host,
             url.path(),
-            option_env!("RPD_IN_APP_URLS").unwrap_or(""),
+            crate::IN_APP_URLS,
         )
 }
 

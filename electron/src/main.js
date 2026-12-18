@@ -1,13 +1,21 @@
 // Distributor desktop app, Chromium build: a native window around the website (`config.json`, written at build time from
 // RPD_UPSTREAM_URL like the other shells; no secret and no server inside). Beside the Tauri build in `desktop/`, to compare
 // engines: same bridge, same notifications, same updates, same user agent tokens. Experimental.
+try {
+  require('node:module').enableCompileCache?.()
+} catch {}
 const path = require('node:path')
 const { BrowserWindow, Menu, app, ipcMain, session, shell } = require('electron')
 const config = require('../config.json')
-const download = require('./download')
 const { inApp } = require('./links')
-const native = require('./native')
-const push = require('./push')
+// Loaded when first needed, so the window does not wait for what it does not use yet.
+const lazy = (name) => {
+  let module
+  return () => (module ??= require(name))
+}
+const download = lazy('./download')
+const native = lazy('./native')
+const push = lazy('./push')
 
 const ORIGIN = new URL(config.url).origin
 const PARTITION = 'persist:distributor'
@@ -50,17 +58,26 @@ function secure(ses) {
 function open() {
   const ses = session.fromPartition(PARTITION)
   secure(ses)
+  // The connection to the website starts before the window has finished being made.
+  ses.preconnect({ url: config.url, numSockets: 2 })
   const window = new BrowserWindow({
     title: 'Distributor',
     width: 1440,
     height: 900,
     minWidth: 800,
     minHeight: 600,
-    show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), partition: PARTITION, sandbox: true },
+    // Shown at once, in the page's own background, instead of waiting for the first paint.
+    backgroundColor: require('electron').nativeTheme.shouldUseDarkColors ? '#171717' : '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      partition: PARTITION,
+      sandbox: true,
+      spellcheck: false,
+      v8CacheOptions: 'bypassHeatCheck',
+    },
   })
   const contents = window.webContents
-  download.watch(ses, () => window)
+  download().watch(ses, () => window)
   // The size of things is the person's choice in Appearance: no pinch zoom, as in the Tauri build.
   contents.setVisualZoomLevelLimits(1, 1)
   // window.open and target="_blank" go to the default browser; the website's other apps and the single sign-on open in this
@@ -84,7 +101,6 @@ function open() {
     const inspector = input.key === 'F12' || (key === 'i' && (process.platform === 'darwin' ? input.meta && input.alt : input.control && input.shift))
     if (input.type === 'keyDown' && inspector) contents.toggleDevTools()
   })
-  window.once('ready-to-show', () => window.show())
   window.loadURL(config.url)
   return window
 }
@@ -92,7 +108,7 @@ function open() {
 if (worker) {
   // Only the notifications worker, with no window, started at login.
   app.dock?.hide()
-  app.whenReady().then(push.run)
+  app.whenReady().then(() => push().run())
   app.on('window-all-closed', () => {})
 } else if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -115,11 +131,12 @@ if (worker) {
       } catch {
         return
       }
-      const answer = await native.handle(message).catch(() => null)
+      const answer = await native().handle(message).catch(() => null)
       if (answer && !event.sender.isDestroyed()) event.sender.send('native-answer', answer)
     })
     window = open()
-    push.run()
+    // Notifications can wait: the first seconds are the window's.
+    setTimeout(() => push().run(), 5000)
   })
   app.on('window-all-closed', () => app.quit())
   app.on('activate', () => {

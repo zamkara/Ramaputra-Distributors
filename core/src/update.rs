@@ -124,7 +124,7 @@ impl Place {
 
 /// `update-install`: downloads, checks and installs; the app then restarts, so an answer comes back only when it did not work:
 /// `managed` (a package manager's copy), `current`, or `error`.
-pub fn install(app: &tauri::AppHandle, current: &str) -> Value {
+pub fn install(host: &dyn crate::Host, current: &str) -> Value {
     let Some(release) = latest().filter(|release| newer(&release.version, current)) else {
         return json!({ "state": "current" });
     };
@@ -142,10 +142,10 @@ pub fn install(app: &tauri::AppHandle, current: &str) -> Value {
         return json!({ "state": "error" });
     }
     if cfg!(target_os = "windows") {
-        app.exit(0);
+        host.exit();
     } else {
         let _ = fs::remove_dir_all(&scratch);
-        app.restart();
+        host.restart();
     }
     json!({ "state": "installing" })
 }

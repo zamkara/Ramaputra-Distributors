@@ -10,6 +10,7 @@ files:
   - config.json
   - src/**
 asar: true
+compression: maximum
 # Every language Chromium ships is kept out but English: the page has its own languages and the app has no text of its own.
 electronLanguages: [en-US]
 mac:

@@ -138,7 +138,7 @@ fn page() -> Option<bool> {
     let state = read_state()?;
     let url = format!(
         "{}/api/backend/device/notifications?limit=20&after_id={}",
-        env!("RPD_UPSTREAM_URL"),
+        crate::UPSTREAM,
         state.cursor
     );
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -188,6 +188,12 @@ fn page() -> Option<bool> {
 
 /// For ever: what the app does in a thread while it is open, and `distributor --worker` does alone.
 pub fn run() -> ! {
+    run_after(Duration::ZERO)
+}
+
+/// `run`, the first look a little later: while the app is open the window starts first, and the fetch waits its turn.
+pub fn run_after(delay: Duration) -> ! {
+    sleep(delay);
     loop {
         poll();
         sleep(PERIOD);
