@@ -208,6 +208,20 @@ irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/instal
 
 It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the `.tar.gz` unpacked into `~/.local/distributor.app` on Linux, with a menu entry and a `distributor` command (no root, the same layout [Zed](https://zed.dev) uses; it runs on the system's own WebKitGTK and GTK, and the installer says which libraries are missing), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Settings, as environment variables: `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_PACKAGE` (a package already on disk, in place of the download), `DISTRIBUTOR_DRY_RUN=1` (print the link and stop). Run it again to update.
 
+### Uninstall
+
+`uninstall` is the same kind of file and removes the app completely: it stops the app and its notification worker, then takes away the app, its menu and login entries, and its data (session, notification state, caches, logs), wherever `install` put it. Every build of the app, whatever its engine, has one name and one identity, so there is only ever one of them, and `uninstall` followed by `install` is a clean switch.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/uninstall | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/uninstall | iex
+```
+
+Settings: `DISTRIBUTOR_KEEP_DATA=1` (remove the app only), `DISTRIBUTOR_APP_DIR` (where it was installed, if not the default), `DISTRIBUTOR_DRY_RUN=1` (list what would go and stop). A `.deb` or `.rpm` package needs root, so the script only says how to remove it.
+
 ### Build
 
 Needs Rust, `cargo install tauri-cli --version '^2' --locked`, and on macOS Xcode and Python 3 (the disk image is made with [dmgbuild](https://github.com/dmgbuild/dmgbuild), which needs no Finder, so its layout, background and icon are the same in CI; `desktop/dmg-settings.py`).

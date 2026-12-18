@@ -1,0 +1,148 @@
+#!/bin/sh
+echo --% >/dev/null;: ' | out-null
+<#'
+# Removes the Distributor desktop app completely, whichever engine it was built with (WebKit, Electrobun, Chromium all share one
+# name and one identity, so there is one of them at a time). One file for every system, as `install` is:
+#   macOS, Linux:  curl -fsSL <this file's raw link> | sh        (or: wget -qO- <link> | sh)
+#   Windows:       irm <this file's raw link> | iex
+# It stops the app and its notification worker, takes away the app, its login entry, its menu entry and its data (the session,
+# the notification state, caches, logs). Settings (environment): DISTRIBUTOR_KEEP_DATA=1 (remove the app only, keep its data),
+# DISTRIBUTOR_APP_DIR (where it was installed, macOS and Linux, if not the default), DISTRIBUTOR_DRY_RUN=1 (only list what would go).
+set -eu
+
+id=id.co.ramaputra.dms
+keep=${DISTRIBUTOR_KEEP_DATA:-}
+dry=${DISTRIBUTOR_DRY_RUN:-}
+found=0
+
+# Only ever called with a path this file spells out, or the place its own symlink points to.
+remove() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        found=1
+        if [ -n "$dry" ]; then echo "would remove $1"; else rm -rf "$1" && echo "removed $1"; fi
+    fi
+}
+data() { [ -n "$keep" ] || remove "$1"; }
+
+stop() {
+    [ -z "$dry" ] || return 0
+    if [ "$(uname -s)" = Darwin ]; then osascript -e 'tell application "Distributor" to quit' >/dev/null 2>&1 || true; fi
+    pkill -x distributor >/dev/null 2>&1 || true
+    pkill -x Distributor >/dev/null 2>&1 || true
+}
+stop
+
+if [ "$(uname -s)" = Darwin ]; then
+    lib=$HOME/Library
+    remove "${DISTRIBUTOR_APP_DIR:-/Applications}/Distributor.app"
+    remove /Applications/Distributor.app
+    remove "$HOME/Applications/Distributor.app"
+    data "$lib/Application Support/$id"
+    data "$lib/Caches/$id"
+    data "$lib/WebKit/$id"
+    data "$lib/WebKit/Distributor"
+    data "$lib/HTTPStorages/$id"
+    data "$lib/HTTPStorages/$id.binarycookies"
+    data "$lib/Saved Application State/$id.savedState"
+    data "$lib/Preferences/$id.plist"
+    data "$lib/Logs/$id"
+    data "$lib/Application Support/Distributor"
+    data "$lib/Caches/Distributor"
+    [ -n "$dry" ] || defaults delete "$id" >/dev/null 2>&1 || true
+else
+    share=${XDG_DATA_HOME:-$HOME/.local/share}
+    config=${XDG_CONFIG_HOME:-$HOME/.config}
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}
+    bin=$HOME/.local/bin
+    # Where the command points is where it was unpacked, even when DISTRIBUTOR_APP_DIR put it elsewhere.
+    if [ -L "$bin/distributor" ]; then
+        target=$(readlink "$bin/distributor" 2>/dev/null || true)
+        case $target in */distributor.app/bin/distributor) remove "${target%/bin/distributor}" ;; esac
+    fi
+    remove "${DISTRIBUTOR_APP_DIR:-$HOME/.local}/distributor.app"
+    remove "$HOME/.local/distributor.app"
+    remove "$bin/distributor"
+    remove "$share/applications/$id.desktop"
+    remove "$config/autostart/distributor-worker.desktop"
+    for size in 32x32 128x128 256x256 512x512; do remove "$share/icons/hicolor/$size/apps/distributor.png"; done
+    data "$share/$id"
+    data "$share/Distributor"
+    data "$cache/$id"
+    data "$cache/Distributor"
+    data "$config/$id"
+    data "$config/Distributor"
+    if [ -z "$dry" ] && command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$share/applications" >/dev/null 2>&1 || true
+    fi
+    # A package from the .deb or .rpm needs the system's own tool and root; it is told, not touched.
+    if command -v dpkg >/dev/null 2>&1 && dpkg -s distributor >/dev/null 2>&1; then
+        found=1; echo "The .deb package is installed too. Remove it with: sudo apt remove distributor"
+    elif command -v rpm >/dev/null 2>&1 && rpm -q distributor >/dev/null 2>&1; then
+        found=1; echo "The .rpm package is installed too. Remove it with: sudo dnf remove distributor"
+    fi
+fi
+
+if [ "$found" = 0 ]; then echo "Distributor is not installed."
+elif [ -n "$dry" ]; then echo "Nothing was removed (a dry run)."
+else echo "Distributor is removed."; fi
+exit
+#>
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
+    throw 'On macOS or Linux, use: curl -fsSL <link> | sh'
+}
+$id = 'id.co.ramaputra.dms'
+$keep = [bool]$env:DISTRIBUTOR_KEEP_DATA
+$dry = [bool]$env:DISTRIBUTOR_DRY_RUN
+$found = $false
+
+function Remove-Path([string]$path) {
+    if (Test-Path -LiteralPath $path) {
+        $script:found = $true
+        if ($dry) { Write-Output "would remove $path" }
+        else { Remove-Item -LiteralPath $path -Recurse -Force; Write-Output "removed $path" }
+    }
+}
+
+if (-not $dry) {
+    Get-Process -Name 'distributor', 'Distributor' -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
+# The installer registered the app under its name; its own uninstaller does the removal, and runs here, where it lives
+# (`_?=` keeps it from copying itself away and returning at once).
+$keys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+$entries = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -eq 'Distributor' -and $_.UninstallString }
+foreach ($entry in $entries) {
+    $found = $true
+    $uninstaller = ($entry.UninstallString -replace '^"?([^"]+?)"?(\s.*)?$', '$1')
+    $folder = Split-Path -Parent $uninstaller
+    if ($dry) { Write-Output "would run $uninstaller" }
+    elseif (Test-Path -LiteralPath $uninstaller) {
+        Start-Process -FilePath $uninstaller -ArgumentList '/S', "_?=$folder" -Wait
+        Write-Output "ran $uninstaller"
+        Remove-Path $folder
+    }
+}
+
+# The login entry of the notification worker, and what the installer may have left.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (Get-ItemProperty -Path $run -Name 'DistributorNotifications' -ErrorAction SilentlyContinue) {
+    $found = $true
+    if ($dry) { Write-Output 'would remove the login entry DistributorNotifications' }
+    else { Remove-ItemProperty -Path $run -Name 'DistributorNotifications'; Write-Output 'removed the login entry DistributorNotifications' }
+}
+Remove-Path (Join-Path $env:LOCALAPPDATA 'Distributor')
+Remove-Path (Join-Path $env:ProgramFiles 'Distributor')
+Remove-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Distributor.lnk')
+if (-not $keep) {
+    Remove-Path (Join-Path $env:APPDATA $id)
+    Remove-Path (Join-Path $env:LOCALAPPDATA $id)
+    Remove-Path (Join-Path $env:APPDATA 'Distributor')
+}
+
+if (-not $found) { Write-Output 'Distributor is not installed.' }
+elseif ($dry) { Write-Output 'Nothing was removed (a dry run).' }
+else { Write-Output 'Distributor is removed.' }

@@ -76,8 +76,9 @@ jobs:
       - name: Validate scripts and signing tests
         run: |
           bash -n build-android.sh build-ios.sh build-desktop.sh ios/ci-release.sh version.env
-          # `install` is also PowerShell after its `exit`: only the shell part is checked here
+          # `install` and `uninstall` are also PowerShell after its `exit`: only the shell part is checked here
           sed '/^#>/,$d' install | sh -n
+          sed '/^#>/,$d' uninstall | sh -n
           python3 -m unittest discover -s tests -v
 
   android:
