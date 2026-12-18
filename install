@@ -1,0 +1,110 @@
+#!/bin/sh
+echo --% >/dev/null;: ' | out-null
+<#'
+# Installs the latest Distributor desktop app. One file for every system (it is a shell script and a PowerShell script at once):
+#   macOS, Linux:  curl -fsSL <this file's raw link> | sh        (or: wget -qO- <link> | sh)
+#   Windows:       irm <this file's raw link> | iex
+# It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64).
+# Settings (environment): DISTRIBUTOR_REPO (owner/name, default below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux),
+# DISTRIBUTOR_DRY_RUN=1 (print the download link and stop).
+set -eu
+
+repo=${DISTRIBUTOR_REPO:-zamkara/Ramaputra-Distributors}
+base=https://github.com/$repo/releases/latest/download
+
+fail() { echo "install: $*" >&2; exit 1; }
+
+get() {
+    if command -v curl >/dev/null 2>&1; then curl -fL --progress-bar "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then wget -q --show-progress "$1" -O "$2"
+    else fail "curl or wget is needed"; fi
+}
+
+case $(uname -m) in
+    arm64 | aarch64) arch=arm64 ;;
+    x86_64 | amd64) arch=x64 ;;
+    *) fail "this CPU is not supported: $(uname -m)" ;;
+esac
+
+case $(uname -s) in
+    Darwin) name=distributor-ramaputra-macos-$arch.dmg ;;
+    Linux) name=distributor-ramaputra-linux-$arch.AppImage ;;
+    *) fail "on Windows, use PowerShell: irm <link> | iex" ;;
+esac
+url=$base/$name
+if [ -n "${DISTRIBUTOR_DRY_RUN:-}" ]; then echo "$url"; exit 0; fi
+
+tmp=$(mktemp -d)
+mnt=
+cleanup() {
+    if [ -n "$mnt" ]; then hdiutil detach "$mnt" -quiet >/dev/null 2>&1 || true; fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT INT TERM
+
+echo "Downloading $name"
+get "$url" "$tmp/$name"
+
+if [ "$(uname -s)" = Darwin ]; then
+    # Downloaded here and not by a browser, so the file carries no quarantine mark and macOS opens it without a warning.
+    dest=${DISTRIBUTOR_APP_DIR:-/Applications}
+    mkdir -p "$dest" 2>/dev/null || true
+    [ -w "$dest" ] || { dest=$HOME/Applications; mkdir -p "$dest"; }
+    mnt=$tmp/volume
+    mkdir "$mnt"
+    hdiutil attach "$tmp/$name" -nobrowse -noautoopen -readonly -mountpoint "$mnt" >/dev/null
+    osascript -e 'tell application "Distributor" to quit' >/dev/null 2>&1 || true
+    rm -rf "$dest/Distributor.app"
+    cp -R "$mnt/Distributor.app" "$dest/"
+    xattr -dr com.apple.quarantine "$dest/Distributor.app" 2>/dev/null || true
+    echo "Distributor is installed in $dest. Open it from there or from Launchpad."
+else
+    dir=${DISTRIBUTOR_APP_DIR:-$HOME/.local/share/distributor}
+    bin=$HOME/.local/bin
+    apps=$HOME/.local/share/applications
+    mkdir -p "$dir" "$bin" "$apps"
+    mv "$tmp/$name" "$dir/Distributor.AppImage"
+    chmod +x "$dir/Distributor.AppImage"
+    ln -sf "$dir/Distributor.AppImage" "$bin/distributor"
+    # Without libfuse2 an AppImage unpacks itself to run.
+    run=$dir/Distributor.AppImage
+    if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then run="env APPIMAGE_EXTRACT_AND_RUN=1 $run"; fi
+    # The icon is the PNG at the top of the AppImage.
+    icon=
+    if (cd "$tmp" && "$dir/Distributor.AppImage" --appimage-extract '*.png' >/dev/null 2>&1); then
+        for file in "$tmp"/squashfs-root/*.png; do
+            if [ -f "$file" ] && [ ! -L "$file" ]; then cp "$file" "$dir/icon.png" && icon=$dir/icon.png; break; fi
+        done
+    fi
+    {
+        printf '[Desktop Entry]\nType=Application\nName=Distributor\nExec=%s\nTerminal=false\nCategories=Office;\n' "$run"
+        [ -z "$icon" ] || printf 'Icon=%s\n' "$icon"
+    } >"$apps/distributor.desktop"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
+    echo "Distributor is installed. Open it from the applications menu, or run: distributor"
+    case ":$PATH:" in *":$bin:"*) ;; *) echo "($bin is not in your PATH yet.)" ;; esac
+fi
+exit
+#>
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
+    throw 'On macOS or Linux, use: curl -fsSL <link> | sh'
+}
+$repo = if ($env:DISTRIBUTOR_REPO) { $env:DISTRIBUTOR_REPO } else { 'zamkara/Ramaputra-Distributors' }
+$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+$name = "distributor-ramaputra-windows-$arch-setup.exe"
+$url = "https://github.com/$repo/releases/latest/download/$name"
+if ($env:DISTRIBUTOR_DRY_RUN) {
+    Write-Output $url
+} else {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $file = Join-Path ([System.IO.Path]::GetTempPath()) $name
+    Write-Output "Downloading $name"
+    Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+    # Taken from here and not by a browser, and unblocked in any case, so SmartScreen has nothing to warn about.
+    Unblock-File -Path $file
+    Start-Process -FilePath $file -ArgumentList '/S' -Wait
+    Remove-Item -Path $file -Force
+    Write-Output 'Distributor is installed. Open it from the Start menu.'
+}

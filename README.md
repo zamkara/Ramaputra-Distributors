@@ -168,6 +168,23 @@ It is not a browser, so the system answers what a browser would ask the user for
 
 Also native: a download comes down to a temporary place and then the system's save panel asks where to keep the copy (its wording is the system's), and the file manager shows it; printing opens the system's print panel (on macOS the app does it, the other web views have `window.print()`); `window.open` and `target="_blank"` open the default browser. On macOS the page runs under the title bar with the traffic lights over it, and the top edge drags the window. Only the `native` command and window dragging are open to the website, and only to its own origin (`desktop/build.rs` writes that from `RPD_UPSTREAM_URL`). The user agent ends with `DistributorDesktop/<version>`, plus `DistributorMaterial` where the window is see-through (macOS, Windows, and Hyprland on Linux: the system paints behind the page, as the website's `desktop-material.css` lets it); the website uses both for its shell defaults. The app has no theme of its own: the window and the website follow the system's.
 
+### Install without a warning
+
+One script, `install`, installs the latest release's desktop app on any system. It is a shell script and a PowerShell script at once, so the same link serves all three:
+
+```sh
+# macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh
+wget -qO- https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | iex
+```
+
+It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the AppImage with a menu entry in `~/.local` on Linux (no root), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Settings, as environment variables: `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_DRY_RUN=1` (print the link and stop). Run it again to update.
+
 ### Build
 
 Needs Rust, `cargo install tauri-cli --version '^2' --locked`, and on macOS Xcode and Python 3 (the disk image is made with [dmgbuild](https://github.com/dmgbuild/dmgbuild), which needs no Finder, so its layout, background and icon are the same in CI; `desktop/dmg-settings.py`).
