@@ -170,7 +170,7 @@ Also native: downloads go to Downloads, and the file manager shows them on macOS
 
 ### Build
 
-Needs Rust, Xcode (macOS), and `cargo install tauri-cli --version '^2' --locked`.
+Needs Rust, `cargo install tauri-cli --version '^2' --locked`, and on macOS Xcode and Python 3 (the disk image is made with [dmgbuild](https://github.com/dmgbuild/dmgbuild), which needs no Finder, so its layout, background and icon are the same in CI; `desktop/dmg-settings.py`).
 
 ```sh
 RPD_UPSTREAM_URL=https://example.com bash build-desktop.sh   # or put it in .env
