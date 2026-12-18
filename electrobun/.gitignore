@@ -1,9 +1,0 @@
-# Electrobun build output and generated state
-build/
-artifacts/
-dist/
-node_modules/
-.hutch/
-.cottontail-tmp/
-# Icons copied from ../desktop/icons by build.sh
-assets/

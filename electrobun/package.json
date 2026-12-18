@@ -1,9 +1,0 @@
-{
-	"name": "distributor-electrobun",
-	"version": "0.0.0",
-	"private": true,
-	"description": "Distributor desktop app on Electrobun (experimental); the app version is version.env's, given by build.sh",
-	"devDependencies": {
-		"@types/bun": "latest"
-	}
-}

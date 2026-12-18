@@ -8,7 +8,7 @@ echo --% >/dev/null;: ' | out-null
 # on Windows set $env:DISTRIBUTOR_ACTION='uninstall' before `irm`.
 # It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64). Every build,
 # whatever its engine, has one name and one identity, so there is only one app: installing another build replaces the first.
-# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium; electrobun), DISTRIBUTOR_REPO (owner/name, default
+# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium), DISTRIBUTOR_REPO (owner/name, default
 # below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux), DISTRIBUTOR_PACKAGE (a package already on disk, in place of the
 # download), DISTRIBUTOR_DRY_RUN=1 (print the download link, or list what would be removed, and stop), DISTRIBUTOR_KEEP_DATA=1
 # (when removing: keep the app's data).
@@ -116,8 +116,8 @@ esac
 # The WebKit build keeps the names it has always had; the others carry their engine's name.
 case ${DISTRIBUTOR_ENGINE:-webkit} in
     webkit) engine= ;;
-    chromium | electrobun) engine=-$DISTRIBUTOR_ENGINE ;;
-    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit, chromium or electrobun" ;;
+    chromium) engine=-$DISTRIBUTOR_ENGINE ;;
+    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit or chromium" ;;
 esac
 
 case $(uname -s) in
@@ -158,7 +158,7 @@ if [ "$(uname -s)" = Darwin ]; then
     echo "Distributor is installed in $dest. Open it from there or from Launchpad."
 else
     # Unpacked as Zed's is, into ~/.local/distributor.app (no root), and it runs on the system's own WebKitGTK and GTK
-    # (the Chromium and Electrobun builds bring their own engine).
+    # (the Chromium build brings its own engine).
     prefix=${DISTRIBUTOR_APP_DIR:-$HOME/.local}
     bin=$HOME/.local/bin
     apps=$HOME/.local/share/applications
@@ -266,12 +266,10 @@ if ($action -ne 'install') {
     # -------------------------------------------------------------- install
     $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
     $engine = if ($env:DISTRIBUTOR_ENGINE) { $env:DISTRIBUTOR_ENGINE } else { 'webkit' }
-    if ($engine -notin 'webkit', 'chromium', 'electrobun') { throw "Unknown engine: $engine. Use: webkit, chromium or electrobun" }
+    if ($engine -notin 'webkit', 'chromium') { throw "Unknown engine: $engine. Use: webkit or chromium" }
     # The WebKit build keeps the names it has always had; the others carry their engine's name.
     $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
-    # Electrobun's installer is a zip of Setup.exe and its payload, with no silent switch: it is unpacked and run as it is.
-    $zip = $engine -eq 'electrobun'
-    $name = "distributor-ramaputra-windows-$arch$suffix-setup." + $(if ($zip) { 'zip' } else { 'exe' })
+    $name = "distributor-ramaputra-windows-$arch$suffix-setup.exe"
     $url = "https://github.com/$repo/releases/latest/download/$name"
     if ($dry) {
         Write-Output $url
@@ -285,18 +283,7 @@ if ($action -ne 'install') {
         Unblock-File -Path $file
         # Another build of the app (another engine) is replaced, not kept beside it; its data stays.
         [void](Uninstall-App)
-        if ($zip) {
-            $folder = Join-Path ([System.IO.Path]::GetTempPath()) 'distributor-electrobun-setup'
-            Remove-Item -Path $folder -Recurse -Force -ErrorAction SilentlyContinue
-            Expand-Archive -Path $file -DestinationPath $folder -Force
-            Get-ChildItem -Path $folder -Recurse -File | Unblock-File
-            $setup = Get-ChildItem -Path $folder -Recurse -Filter 'Setup*.exe' | Select-Object -First 1
-            if (-not $setup) { throw 'The package has no Setup.exe' }
-            Start-Process -FilePath $setup.FullName -Wait
-            Remove-Item -Path $folder -Recurse -Force
-        } else {
-            Start-Process -FilePath $file -ArgumentList '/S' -Wait
-        }
+        Start-Process -FilePath $file -ArgumentList '/S' -Wait
         Remove-Item -Path $file -Force
         Write-Output 'Distributor is installed. Open it from the Start menu.'
     }
