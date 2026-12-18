@@ -35,6 +35,9 @@ jobs:
       # The stand-in address is for pull requests only; a release or a manual run needs the real secret.
       RPD_UPSTREAM_URL: ${{ github.event_name == 'pull_request' && 'https://example.com' || secrets.RPD_UPSTREAM_URL }}
       RPD_VERSION_NAME: ${{ inputs.version }}
+      # A runner's network is sometimes slow; crates.io downloads must outlast it (a macOS x64 job failed on this once).
+      CARGO_NET_RETRY: "10"
+      CARGO_HTTP_TIMEOUT: "120"
     defaults:
       run:
         shell: bash
@@ -54,7 +57,13 @@ jobs:
         with:
           workspaces: desktop
       - name: Install the Tauri CLI
-        run: command -v cargo-tauri || cargo install tauri-cli --version '^2' --locked
+        run: |
+          command -v cargo-tauri && exit 0
+          for _ in 1 2 3; do
+            cargo install tauri-cli --version '^2' --locked && exit 0
+            sleep 30
+          done
+          exit 1
       - name: Lint
         run: cd desktop && cargo clippy -- -D warnings
       - name: Build
