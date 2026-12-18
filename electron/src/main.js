@@ -67,10 +67,13 @@ function open() {
     if (/^https?:|^mailto:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
+  // The window itself may go to other hosts, as the Tauri build's does (the website's single sign-on and the apps beside it
+  // live elsewhere and hand back here); they get none of the bridges or permissions (`trusted`). Only what is not a web page
+  // (mailto:, tel:, other schemes) goes to the system.
   contents.on('will-navigate', (event, url) => {
-    if (trusted(url)) return
+    if (/^https?:/.test(url)) return
     event.preventDefault()
-    if (/^https?:/.test(url)) shell.openExternal(url)
+    if (/^(mailto|tel):/.test(url)) shell.openExternal(url)
   })
   window.once('ready-to-show', () => window.show())
   window.loadURL(config.url)

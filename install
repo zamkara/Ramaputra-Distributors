@@ -269,7 +269,9 @@ if ($action -ne 'install') {
     if ($engine -notin 'webkit', 'chromium', 'electrobun') { throw "Unknown engine: $engine. Use: webkit, chromium or electrobun" }
     # The WebKit build keeps the names it has always had; the others carry their engine's name.
     $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
-    $name = "distributor-ramaputra-windows-$arch$suffix-setup.exe"
+    # Electrobun's installer is a zip of Setup.exe and its payload, with no silent switch: it is unpacked and run as it is.
+    $zip = $engine -eq 'electrobun'
+    $name = "distributor-ramaputra-windows-$arch$suffix-setup." + $(if ($zip) { 'zip' } else { 'exe' })
     $url = "https://github.com/$repo/releases/latest/download/$name"
     if ($dry) {
         Write-Output $url
@@ -283,7 +285,18 @@ if ($action -ne 'install') {
         Unblock-File -Path $file
         # Another build of the app (another engine) is replaced, not kept beside it; its data stays.
         [void](Uninstall-App)
-        Start-Process -FilePath $file -ArgumentList '/S' -Wait
+        if ($zip) {
+            $folder = Join-Path ([System.IO.Path]::GetTempPath()) 'distributor-electrobun-setup'
+            Remove-Item -Path $folder -Recurse -Force -ErrorAction SilentlyContinue
+            Expand-Archive -Path $file -DestinationPath $folder -Force
+            Get-ChildItem -Path $folder -Recurse -File | Unblock-File
+            $setup = Get-ChildItem -Path $folder -Recurse -Filter 'Setup*.exe' | Select-Object -First 1
+            if (-not $setup) { throw 'The package has no Setup.exe' }
+            Start-Process -FilePath $setup.FullName -Wait
+            Remove-Item -Path $folder -Recurse -Force
+        } else {
+            Start-Process -FilePath $file -ArgumentList '/S' -Wait
+        }
         Remove-Item -Path $file -Force
         Write-Output 'Distributor is installed. Open it from the Start menu.'
     }
