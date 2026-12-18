@@ -14,8 +14,24 @@ use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
 
 /// Names the shell to the website (`desktopAgent`, `materialAgent` in the web repo's `app/utils/push.ts`), which renders per
 /// shell: `DistributorMaterial` says the window is see-through, so the page leaves its base colours to the system.
-const USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 DistributorDesktop/";
+fn user_agent(version: &str) -> String {
+    // The system's own, as its web view says it: claiming another system's would make the page assume its keys and ways.
+    #[cfg(target_os = "macos")]
+    let system = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15".to_owned();
+    #[cfg(target_os = "windows")]
+    let system = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0".to_owned();
+    #[cfg(target_os = "linux")]
+    let system = format!(
+        "Mozilla/5.0 (X11; Linux {}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        std::env::consts::ARCH
+    );
+    let material = if material() {
+        " DistributorMaterial"
+    } else {
+        ""
+    };
+    format!("{system} DistributorDesktop/{version}{material}")
+}
 
 /// Whether the system paints behind the page: only on macOS, where the window is see-through with the sidebar material.
 /// Windows and Linux keep the page's own colours, which suit their windows.
@@ -74,15 +90,7 @@ pub fn run() {
                 .title("Distributor")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 600.0)
-                .user_agent(&format!(
-                    "{USER_AGENT}{}{}",
-                    app.package_info().version,
-                    if material() {
-                        " DistributorMaterial"
-                    } else {
-                        ""
-                    }
-                ))
+                .user_agent(&user_agent(&app.package_info().version.to_string()))
                 .initialization_script(script)
                 // window.open and target="_blank" go to the default browser, as in Safari's own links to other sites.
                 .on_new_window(|url, _| {

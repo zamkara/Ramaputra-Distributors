@@ -19,6 +19,8 @@ cd "$root/desktop"
 # macOS: the app only; the disk image is made below (Tauri's own leaves out the layout in CI, where Finder cannot be driven).
 bundles=()
 [[ "$(uname -s)" == Darwin ]] && bundles=(--bundles app)
+# Linux: deb and rpm from Tauri; the tarball below takes the place of an AppImage, which carries its own WebKitGTK and graphics libraries.
+[[ "$(uname -s)" == Linux ]] && bundles=(--bundles deb,rpm)
 cargo tauri build --config "{\"version\":\"$version_name\"}" "${bundles[@]}" "$@"
 
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -30,4 +32,27 @@ if [[ "$(uname -s)" == Darwin ]]; then
     dmg="target/release/bundle/dmg/Distributor_${version_name}_$(uname -m).dmg"
     rm -f "$dmg"
     "$work/venv/bin/dmgbuild" -s dmg-settings.py -D app=target/release/bundle/macos/Distributor.app Distributor "$dmg"
+fi
+
+if [[ "$(uname -s)" == Linux ]]; then
+    # Laid out as Zed's is: distributor.app/{bin,share}, to be unpacked in ~/.local by `install`. It uses the system's WebKitGTK.
+    pack=target/release/bundle/tarball
+    app=$pack/distributor.app
+    rm -rf "$pack"
+    mkdir -p "$app/bin" "$app/share/applications" "$app/share/icons/hicolor/512x512/apps"
+    cp target/release/distributor "$app/bin/distributor"
+    cp icons/icon.png "$app/share/icons/hicolor/512x512/apps/distributor.png"
+    cat >"$app/share/applications/id.co.ramaputra.dms.desktop" <<'DESKTOP'
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Distributor
+Comment=Distributor Ramaputra
+TryExec=distributor
+Exec=distributor
+Icon=distributor
+StartupNotify=true
+Categories=Office;
+DESKTOP
+    tar -czf "$pack/distributor-linux-$(uname -m).tar.gz" -C "$pack" distributor.app
 fi

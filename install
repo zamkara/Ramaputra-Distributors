@@ -6,7 +6,7 @@ echo --% >/dev/null;: ' | out-null
 #   Windows:       irm <this file's raw link> | iex
 # It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64).
 # Settings (environment): DISTRIBUTOR_REPO (owner/name, default below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux),
-# DISTRIBUTOR_DRY_RUN=1 (print the download link and stop).
+# DISTRIBUTOR_PACKAGE (a package already on disk, in place of the download), DISTRIBUTOR_DRY_RUN=1 (print the download link and stop).
 set -eu
 
 repo=${DISTRIBUTOR_REPO:-zamkara/Ramaputra-Distributors}
@@ -28,7 +28,7 @@ esac
 
 case $(uname -s) in
     Darwin) name=distributor-ramaputra-macos-$arch.dmg ;;
-    Linux) name=distributor-ramaputra-linux-$arch.AppImage ;;
+    Linux) name=distributor-ramaputra-linux-$arch.tar.gz ;;
     *) fail "on Windows, use PowerShell: irm <link> | iex" ;;
 esac
 url=$base/$name
@@ -42,8 +42,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "Downloading $name"
-get "$url" "$tmp/$name"
+if [ -n "${DISTRIBUTOR_PACKAGE:-}" ]; then
+    cp "$DISTRIBUTOR_PACKAGE" "$tmp/$name"
+else
+    echo "Downloading $name"
+    get "$url" "$tmp/$name"
+fi
 
 if [ "$(uname -s)" = Darwin ]; then
     # Downloaded here and not by a browser, so the file carries no quarantine mark and macOS opens it without a warning.
@@ -59,27 +63,30 @@ if [ "$(uname -s)" = Darwin ]; then
     xattr -dr com.apple.quarantine "$dest/Distributor.app" 2>/dev/null || true
     echo "Distributor is installed in $dest. Open it from there or from Launchpad."
 else
-    dir=${DISTRIBUTOR_APP_DIR:-$HOME/.local/share/distributor}
+    # Unpacked as Zed's is, into ~/.local/distributor.app (no root), and it runs on the system's own WebKitGTK and GTK.
+    prefix=${DISTRIBUTOR_APP_DIR:-$HOME/.local}
     bin=$HOME/.local/bin
     apps=$HOME/.local/share/applications
-    mkdir -p "$dir" "$bin" "$apps"
-    mv "$tmp/$name" "$dir/Distributor.AppImage"
-    chmod +x "$dir/Distributor.AppImage"
-    ln -sf "$dir/Distributor.AppImage" "$bin/distributor"
-    # Without libfuse2 an AppImage unpacks itself to run.
-    run=$dir/Distributor.AppImage
-    if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then run="env APPIMAGE_EXTRACT_AND_RUN=1 $run"; fi
-    # The icon is the PNG at the top of the AppImage.
-    icon=
-    if (cd "$tmp" && "$dir/Distributor.AppImage" --appimage-extract '*.png' >/dev/null 2>&1); then
-        for file in "$tmp"/squashfs-root/*.png; do
-            if [ -f "$file" ] && [ ! -L "$file" ]; then cp "$file" "$dir/icon.png" && icon=$dir/icon.png; break; fi
-        done
+    mkdir -p "$prefix" "$bin" "$apps"
+    rm -rf "$prefix/distributor.app"
+    tar -xzf "$tmp/$name" -C "$prefix"
+    app=$prefix/distributor.app
+    if command -v ldd >/dev/null 2>&1; then
+        missing=$(ldd "$app/bin/distributor" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/\1/p')
+        if [ -n "$missing" ]; then
+            echo "Warning: this system lacks libraries Distributor needs:"
+            echo "$missing" | sed 's/^/    /'
+            if command -v apt-get >/dev/null 2>&1; then echo "Install them with: sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0"
+            elif command -v dnf >/dev/null 2>&1; then echo "Install them with: sudo dnf install webkit2gtk4.1 gtk3"
+            elif command -v pacman >/dev/null 2>&1; then echo "Install them with: sudo pacman -S webkit2gtk-4.1 gtk3"
+            else echo "Install WebKitGTK 4.1 and GTK 3 with your package manager."; fi
+        fi
     fi
-    {
-        printf '[Desktop Entry]\nType=Application\nName=Distributor\nExec=%s\nTerminal=false\nCategories=Office;\n' "$run"
-        [ -z "$icon" ] || printf 'Icon=%s\n' "$icon"
-    } >"$apps/distributor.desktop"
+    ln -sf "$app/bin/distributor" "$bin/distributor"
+    sed -e "s|^TryExec=distributor|TryExec=$app/bin/distributor|" \
+        -e "s|^Exec=distributor|Exec=$app/bin/distributor|" \
+        -e "s|^Icon=distributor|Icon=$app/share/icons/hicolor/512x512/apps/distributor.png|" \
+        "$app/share/applications/id.co.ramaputra.dms.desktop" >"$apps/id.co.ramaputra.dms.desktop"
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
     echo "Distributor is installed. Open it from the applications menu, or run: distributor"
     case ":$PATH:" in *":$bin:"*) ;; *) echo "($bin is not in your PATH yet.)" ;; esac

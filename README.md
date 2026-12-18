@@ -32,7 +32,7 @@ A push to `main`, or **Actions → Build & release → Run workflow** on `main`,
 
 1. Validate Android signing configuration, shared version, scripts, and signing tests. Reject an existing release tag before building.
 2. Build and verify the signed Android APK and unsigned device iOS IPA in parallel, and (the **Desktop builds** workflow, called from here) the unsigned desktop app for macOS, Windows and Linux, each arm64 and x64.
-3. Verify the downloaded artifacts and name the packages `distributor-ramaputra.apk`, `distributor-ramaputra.ipa` and `distributor-ramaputra-<system>-<cpu>.<dmg|exe|msi|AppImage|deb|rpm>` (for example `distributor-ramaputra-macos-arm64.dmg`).
+3. Verify the downloaded artifacts and name the packages `distributor-ramaputra.apk`, `distributor-ramaputra.ipa` and `distributor-ramaputra-<system>-<cpu>.<dmg|exe|msi|tar.gz|deb|rpm>` (for example `distributor-ramaputra-macos-arm64.dmg`).
 4. Publish these packages in **one GitHub Release**, tagged `v<VERSION_NAME>`, targeting the exact triggering commit. GitHub CLI uploads the assets to a draft before publishing. Debug symbols and checksums remain internal CI artifacts.
 
 If Android or iOS fails, the publish job does not run. A desktop package that fails is left out of the release and never blocks it; look at the **Desktop packages** job. Existing published releases are never overwritten. Workflows are serialized; increase both version values for each new release. Release notes list commits since the previous published release, including changes from earlier unsuccessful pushes.
@@ -175,6 +175,8 @@ It is not a browser, so the system answers what a browser would ask the user for
 
 Also native: a download comes down to a temporary place and then the system's save panel asks where to keep the copy, titled "Save a copy" in the page's language (the page hands over the words: the website's `desktop.saveCopy`); once saved, the file manager opens on it (`open -R` on macOS, `explorer /select,` on Windows, the freedesktop `FileManager1.ShowItems` call on Linux, else the folder). Printing opens the system's print panel (on macOS the app does it, the other web views have `window.print()`). `window.open` and `target="_blank"` open the default browser. On macOS the page runs under the title bar with the traffic lights over it, and the top edge drags the window. Only the `native` command and window dragging are open to the website, and only to its own origin (`desktop/build.rs` writes that from `RPD_UPSTREAM_URL`). The user agent ends with `DistributorDesktop/<version>`, which the website uses for its shell defaults.
 
+**If the window lags or shows artefacts on Linux.** The page is drawn by WebKitGTK, and on some graphics drivers (most often NVIDIA, on Wayland) it and the driver disagree. [Tauri's own advice](https://v2.tauri.app/develop/debug/linux-graphics/), from the least to the most drastic: `__NV_DISABLE_EXPLICIT_SYNC=1` (fixes the Wayland "Error 71" crash at no cost), then `WEBKIT_DISABLE_DMABUF_RENDERER=1` (fixes the blank window and the DMABUF errors, but gives up the faster rendering path, so it can make lag worse), then `WEBKIT_DISABLE_COMPOSITING_MODE=1` (a last resort). Try one at a time, in front of the command (`WEBKIT_DISABLE_DMABUF_RENDERER=1 distributor`), and tell which one helps, with the graphics card and `echo $XDG_SESSION_TYPE`. The `.deb` and `.rpm` packages use the system's WebKitGTK too; and the `.tar.gz` needs no root.
+
 ### Install without a warning
 
 One script, `install`, installs the latest release's desktop app on any system. It is a shell script and a PowerShell script at once, so the same link serves all three:
@@ -190,7 +192,7 @@ wget -qO- https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/
 irm https://raw.githubusercontent.com/zamkara/Ramaputra-Distributors/main/install | iex
 ```
 
-It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the AppImage with a menu entry in `~/.local` on Linux (no root), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Settings, as environment variables: `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_DRY_RUN=1` (print the link and stop). Run it again to update.
+It takes the package for the system and CPU (arm64 or x64) from the latest GitHub Release, and puts it in place: the `.app` in `/Applications` (or `~/Applications`) on macOS, the `.tar.gz` unpacked into `~/.local/distributor.app` on Linux, with a menu entry and a `distributor` command (no root, the same layout [Zed](https://zed.dev) uses; it runs on the system's own WebKitGTK and GTK, and the installer says which libraries are missing), the installer run silently for the current user on Windows. A file fetched this way carries no "downloaded from the internet" mark, so macOS and SmartScreen have nothing to warn about, and it needs no signing certificate; the app is still ad-hoc signed, which Apple Silicon requires. Settings, as environment variables: `DISTRIBUTOR_REPO` (`owner/name`), `DISTRIBUTOR_APP_DIR` (macOS, Linux), `DISTRIBUTOR_PACKAGE` (a package already on disk, in place of the download), `DISTRIBUTOR_DRY_RUN=1` (print the link and stop). Run it again to update.
 
 ### Build
 
@@ -200,7 +202,7 @@ Needs Rust, `cargo install tauri-cli --version '^2' --locked`, and on macOS Xcod
 RPD_UPSTREAM_URL=https://example.com bash build-desktop.sh   # or put it in .env
 ```
 
-The version is `version.env`'s, shared with Android and iOS. Packages are written to `desktop/target/release/bundle/` (`dmg` on macOS, `nsis` and `msi` on Windows, `appimage`, `deb` and `rpm` on Linux); one system builds only its own. The **Desktop builds** workflow builds all six (macOS, Windows and Linux, each arm64 and x64). The release workflow calls it and attaches what succeeds to the release; run alone (**Actions → Desktop builds → Run workflow**, or a pull request touching `desktop/`) it keeps the packages as artifacts for seven days.
+The version is `version.env`'s, shared with Android and iOS. Packages are written to `desktop/target/release/bundle/` (`dmg` on macOS, `nsis` and `msi` on Windows, `tarball`, `deb` and `rpm` on Linux); one system builds only its own. The **Desktop builds** workflow builds all six (macOS, Windows and Linux, each arm64 and x64). The release workflow calls it and attaches what succeeds to the release; run alone (**Actions → Desktop builds → Run workflow**, or a pull request touching `desktop/`) it keeps the packages as artifacts for seven days.
 
 ### Before publishing
 

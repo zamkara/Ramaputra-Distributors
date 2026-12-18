@@ -207,11 +207,7 @@ fn autostart(enable: bool) {
             let _ = fs::remove_file(entry);
             return;
         }
-        // An AppImage runs from a temporary mount: its own path is what stays.
-        let Some(exe) = std::env::var_os("APPIMAGE")
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_exe().ok())
-        else {
+        let Ok(exe) = std::env::current_exe() else {
             return;
         };
         let text = format!(

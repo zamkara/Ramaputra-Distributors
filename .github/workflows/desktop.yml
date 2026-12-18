@@ -78,7 +78,7 @@ jobs:
           case "$RUNNER_OS" in
             macOS) pack 'dmg/*.dmg' .dmg ;;
             Windows) pack 'nsis/*-setup.exe' -setup.exe; pack 'msi/*.msi' .msi ;;
-            Linux) pack 'appimage/*.AppImage' .AppImage; pack 'deb/*.deb' .deb; pack 'rpm/*.rpm' .rpm ;;
+            Linux) pack 'tarball/*.tar.gz' .tar.gz; pack 'deb/*.deb' .deb; pack 'rpm/*.rpm' .rpm ;;
           esac
           ls -l dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
