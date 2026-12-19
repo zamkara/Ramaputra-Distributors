@@ -55,6 +55,17 @@ pub fn warm() {
     });
 }
 
+/// Where the web view keeps its login, cookies and storage, as the Tauri build does (`id.co.ramaputra.dms` in the user's local
+/// data folder, and `EBWebView` inside it on Windows), so a person stays signed in across starts and across builds. None on macOS,
+/// whose web view keeps them itself.
+pub fn web_data_dir() -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let folder = dirs::data_local_dir()?.join("id.co.ramaputra.dms");
+    Some(if cfg!(target_os = "windows") { folder.join("EBWebView") } else { folder })
+}
+
 /// The user's downloads folder, where a save panel opens.
 pub fn download_dir() -> Option<std::path::PathBuf> {
     dirs::download_dir()

@@ -115,7 +115,9 @@ fn main() -> wry::Result<()> {
         // The macOS window keeps its title bar here: `shell.js` makes room for the Tauri build's overlay only.
         if cfg!(target_os = "macos") { "macos-framed" } else { std::env::consts::OS }
     );
-    let builder = WebViewBuilder::new()
+    // Without a folder of its own, the web view forgets everything when the app closes (the login too).
+    let mut context = wry::WebContext::new(distributor_core::web_data_dir());
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(UPSTREAM)
         .with_user_agent(agent::user_agent(VERSION, false))
         .with_initialization_script(script)
