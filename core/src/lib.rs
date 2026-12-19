@@ -7,6 +7,8 @@
 pub mod agent;
 pub mod crash;
 pub mod download;
+#[cfg(target_os = "linux")]
+pub mod graphics;
 pub mod instance;
 pub mod journal;
 pub mod links;

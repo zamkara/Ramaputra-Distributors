@@ -191,6 +191,8 @@ pub fn worker() -> ! {
 }
 
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    distributor_core::graphics::prepare();
     let has = |flag: &str| std::env::args().any(|argument| argument == flag);
     if has("--diagnose") {
         crash::diagnose();

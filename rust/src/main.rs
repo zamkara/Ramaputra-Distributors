@@ -128,6 +128,8 @@ fn save_copy(temp: PathBuf) {
 }
 
 fn main() -> wry::Result<()> {
+    #[cfg(target_os = "linux")]
+    distributor_core::graphics::prepare();
     trace::begin();
     let has = |flag: &str| std::env::args().any(|argument| argument == flag);
     if has("--diagnose") {
