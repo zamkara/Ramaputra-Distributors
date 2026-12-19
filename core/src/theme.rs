@@ -64,7 +64,7 @@ pub fn follow_system() {
             }
         },
     );
-    // Kept for as long as the app runs.
-    std::mem::forget(id);
+    // The subscription lasts as long as the connection, which is kept for as long as the app runs (the id has no `Drop`).
+    let _ = id;
     std::mem::forget(bus);
 }

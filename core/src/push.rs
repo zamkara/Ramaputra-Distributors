@@ -111,6 +111,8 @@ fn page_for(kind: &str, id: u64) -> String {
 }
 
 /// Brings the open app to that page; when the app is not open (only the worker is), starts it there.
+/// Only the freedesktop servers tell the app of a click (`show_for`).
+#[cfg(all(unix, not(target_os = "macos")))]
 fn open_page(address: &str) {
     if crate::instance::tell(&format!("open {address}")) {
         return;

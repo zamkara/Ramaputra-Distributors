@@ -40,6 +40,8 @@ enum Message {
     /// The window is on screen now: it and the page take the keyboard (`show`).
     Focus,
     /// The web process ended (crashed, or the system took its memory back): the page is loaded again.
+    /// Only where the engine says so (WebKitGTK, WKWebView): wry gives WebView2 no such hook.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Reload,
     /// A page of the website, asked for by a clicked notification: the window goes there.
     Open(Url),
@@ -364,6 +366,7 @@ fn main() -> wry::Result<()> {
                 window.set_focus();
                 let _ = webview.focus();
             }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             Event::UserEvent(Message::Reload) => {
                 journal::note("web process ended: reload");
                 let _ = webview.reload();

@@ -28,7 +28,7 @@ fn now() -> u64 {
 
 /// The system, as a report needs it: no names, no paths of the person's own.
 fn system(version: &str) -> String {
-    let mut text = format!(
+    let text = format!(
         "version: {version}\nos: {} {}\nsession: {}\ndesktop: {}\n",
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -36,9 +36,10 @@ fn system(version: &str) -> String {
         std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
     );
     #[cfg(target_os = "linux")]
-    if let Ok(kernel) = fs::read_to_string("/proc/sys/kernel/osrelease") {
-        text.push_str(&format!("kernel: {}\n", kernel.trim()));
-    }
+    let text = match fs::read_to_string("/proc/sys/kernel/osrelease") {
+        Ok(kernel) => format!("{text}kernel: {}\n", kernel.trim()),
+        Err(_) => text,
+    };
     text
 }
 
