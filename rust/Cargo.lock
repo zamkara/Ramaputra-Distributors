@@ -700,6 +700,7 @@ dependencies = [
  "tao",
  "tray-icon",
  "url",
+ "webkit2gtk",
  "wry",
 ]
 

@@ -46,6 +46,18 @@ fn lock_zoom(window: &tauri::WebviewWindow) {
     });
 }
 
+/// A web process that ended (crashed, or taken for its memory) leaves a white or frozen page: it is loaded again.
+#[cfg(target_os = "linux")]
+fn reload_when_web_process_ends(window: &tauri::WebviewWindow) {
+    use webkit2gtk::WebViewExt;
+    let _ = window.with_webview(|webview| {
+        webview.inner().connect_web_process_terminated(|view, reason| {
+            journal::note(&format!("web process ended: {reason:?}"));
+            view.reload();
+        });
+    });
+}
+
 /// What the shared bridge asks of this window.
 struct TauriHost(tauri::AppHandle);
 
@@ -79,12 +91,42 @@ impl Host for TauriHost {
     }
 }
 
-/// Brings the window forward.
+/// Brings the window forward. On Linux tao queues the showing for GTK and asks focus only of a window already on screen,
+/// so a window brought back from the tray lost its focus (and the keyboard): the focus is asked a moment later.
 fn show(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
-        let _ = window.set_focus();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.set_focus();
+                }
+            });
+        });
+    }
+}
+
+/// The window's size, place and page, kept for the next start: on close and on Quit from the tray.
+fn keep(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if let Ok(url) = window.url() {
+        window_state::save_page(url.as_str());
+    }
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if let (Ok(factor), Ok(size), Ok(at), Ok(maximized)) =
+        (window.scale_factor(), window.inner_size(), window.outer_position(), window.is_maximized())
+    {
+        let (size, at) = (size.to_logical::<f64>(factor), at.to_logical::<f64>(factor));
+        let now = window_state::Saved { x: at.x, y: at.y, width: size.width, height: size.height, maximized };
+        window_state::save(&window_state::next(window_state::load(), now));
     }
 }
 
@@ -103,9 +145,23 @@ fn make_tray(app: &tauri::App) -> tauri::Result<()> {
         .icon(tauri::image::Image::new_owned(pixels, width, height))
         .tooltip("Distributor")
         .menu(&menu)
+        // A left click on the icon opens the window, as the menu's Open does.
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show(tray.app_handle());
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                keep(app);
+                app.exit(0)
+            }
             _ => {}
         })
         .build(app)?;
@@ -246,7 +302,9 @@ pub fn run() {
             );
             #[cfg(target_os = "linux")]
             {
-                lock_zoom(&builder.build()?);
+                let window = builder.build()?;
+                lock_zoom(&window);
+                reload_when_web_process_ends(&window);
                 distributor_core::theme::follow_system();
             }
             #[cfg(not(target_os = "linux"))]
@@ -275,20 +333,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if let Ok(url) = window.app_handle().get_webview_window("main").map_or(Err(tauri::Error::WindowNotFound), |main| main.url()) {
-                    window_state::save_page(url.as_str());
-                }
+                // Kept before the window goes away, while its size and place are still its own.
+                keep(window.app_handle());
                 // Left in the tray: it opens again at once, and the notifications go on.
                 if window.app_handle().try_state::<Tray>().is_some() {
                     api.prevent_close();
                     let _ = window.hide();
-                }
-                if let (Ok(factor), Ok(size), Ok(at), Ok(maximized)) =
-                    (window.scale_factor(), window.inner_size(), window.outer_position(), window.is_maximized())
-                {
-                    let (size, at) = (size.to_logical::<f64>(factor), at.to_logical::<f64>(factor));
-                    let now = window_state::Saved { x: at.x, y: at.y, width: size.width, height: size.height, maximized };
-                    window_state::save(&window_state::next(window_state::load(), now));
                 }
             }
         })

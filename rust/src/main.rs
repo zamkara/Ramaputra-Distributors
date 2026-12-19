@@ -37,6 +37,10 @@ enum Message {
     Restart,
     /// A second copy was opened: this window comes forward.
     Show,
+    /// The window is on screen now: it and the page take the keyboard (`show`).
+    Focus,
+    /// The web process ended (crashed, or the system took its memory back): the page is loaded again.
+    Reload,
     /// A page of the website, asked for by a clicked notification: the window goes there.
     Open(Url),
     /// The tray menu's item (by its id).
@@ -168,6 +172,20 @@ fn main() -> wry::Result<()> {
                 let _ = proxy.send_event(Message::Tray(event.id));
             }
         })));
+        // A left click on the icon opens the window, as the menu's Open does.
+        let proxy = Mutex::new(event_loop.create_proxy());
+        tray_icon::TrayIconEvent::set_event_handler(Some(move |event: tray_icon::TrayIconEvent| {
+            if let tray_icon::TrayIconEvent::Click {
+                button: tray_icon::MouseButton::Left,
+                button_state: tray_icon::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if let Ok(proxy) = proxy.lock() {
+                    let _ = proxy.send_event(Message::Show);
+                }
+            }
+        }));
     }
     // The window as it was left, when a screen still shows it.
     let saved = window_state::load();
@@ -285,6 +303,14 @@ fn main() -> wry::Result<()> {
             _ => PermissionResponse::Default,
         });
 
+    // A web process that crashed, or that the system ended for its memory, leaves a white or frozen page: it is loaded again
+    // (Apple: `webViewWebContentProcessDidTerminate`). WebView2 has no such hook in wry.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use wry::WebViewBuilderExtDarwin;
+        let host = host.clone();
+        builder.with_on_web_content_process_terminate_handler(move || host.send(Message::Reload))
+    };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let webview = builder.build(&window)?;
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -293,6 +319,7 @@ fn main() -> wry::Result<()> {
         use wry::WebViewBuilderExtUnix;
         let webview = builder.build_gtk(window.default_vbox().expect("window box"))?;
         lock_zoom(&webview);
+        reload_when_web_process_ends(&webview, host.clone());
         webview
     };
     trace::step("web view");
@@ -328,10 +355,18 @@ fn main() -> wry::Result<()> {
                 let _ = webview.print();
             }
             Event::UserEvent(Message::Run(job)) => job(),
-            Event::UserEvent(Message::Show) => show(&window),
+            Event::UserEvent(Message::Show) => show(&window, &host),
             Event::UserEvent(Message::Open(url)) => {
                 let _ = webview.load_url(url.as_str());
-                show(&window);
+                show(&window, &host);
+            }
+            Event::UserEvent(Message::Focus) => {
+                window.set_focus();
+                let _ = webview.focus();
+            }
+            Event::UserEvent(Message::Reload) => {
+                journal::note("web process ended: reload");
+                let _ = webview.reload();
             }
             Event::UserEvent(Message::Offline) => {
                 let _ = webview.load_html(&offline::html());
@@ -349,9 +384,9 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(Message::Tray(id)) => {
                 if let Some((_, open_item, quit_item)) = &tray {
                     if id == *open_item.id() {
-                        show(&window);
+                        show(&window, &host);
                     } else if id == *quit_item.id() {
-                        remember(&window);
+                        keep(&window, &webview);
                         crash::finish();
                         *flow = ControlFlow::Exit;
                     }
@@ -361,10 +396,7 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                remember(&window);
-                if let Ok(url) = webview.url() {
-                    window_state::save_page(&url);
-                }
+                keep(&window, &webview);
                 if tray.is_some() {
                     // Left in the tray: it opens again at once, and the notifications go on.
                     window.set_visible(false);
@@ -375,6 +407,7 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(Message::Restart) => {
                 journal::note("restart");
+                keep(&window, &webview);
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe).spawn();
                 }
@@ -382,6 +415,7 @@ fn main() -> wry::Result<()> {
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(Message::Exit) => {
+                keep(&window, &webview);
                 crash::finish();
                 *flow = ControlFlow::Exit;
             }
@@ -405,6 +439,17 @@ fn lock_zoom(webview: &wry::WebView) {
     });
 }
 
+/// A web process that ended (crashed, or taken for its memory) leaves a white or frozen page: it is loaded again.
+#[cfg(target_os = "linux")]
+fn reload_when_web_process_ends(webview: &wry::WebView, host: Arc<WryHost>) {
+    use webkit2gtk::WebViewExt;
+    use wry::WebViewExtUnix;
+    webview.webview().connect_web_process_terminated(move |_, reason| {
+        journal::note(&format!("web process ended: {reason:?}"));
+        host.send(Message::Reload);
+    });
+}
+
 /// Keeps the window's size, place and maximized state for the next start (`window_state.rs`).
 fn remember(window: &tao::window::Window) {
     let factor = window.scale_factor();
@@ -420,9 +465,25 @@ fn remember(window: &tao::window::Window) {
     window_state::save(&window_state::next(window_state::load(), now));
 }
 
-/// The window, shown and in front.
-fn show(window: &tao::window::Window) {
+/// The window's size, place and page, kept for the next start: on every way out, not only on close.
+fn keep(window: &tao::window::Window, webview: &wry::WebView) {
+    if window.is_visible() && !window.is_minimized() {
+        remember(window);
+    }
+    if let Ok(url) = webview.url() {
+        window_state::save_page(&url);
+    }
+}
+
+/// The window, shown and in front. On Linux tao queues `set_visible` for GTK and `set_focus` asks only of a window
+/// already on screen, so asking both at once lost the focus (and the keyboard) of a window brought back from the tray:
+/// the focus is asked a moment later, by its own message.
+fn show(window: &tao::window::Window, host: &Arc<WryHost>) {
     window.set_minimized(false);
     window.set_visible(true);
-    window.set_focus();
+    let host = host.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        host.send(Message::Focus);
+    });
 }
