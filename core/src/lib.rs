@@ -6,10 +6,12 @@
 
 pub mod agent;
 pub mod download;
+pub mod instance;
 pub mod links;
 pub mod native;
 pub mod push;
 pub mod trace;
+pub mod window_state;
 pub mod update;
 
 #[cfg(target_os = "macos")]

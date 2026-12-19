@@ -3,7 +3,7 @@
 
 mod download;
 
-use distributor_core::{agent, links, native, push, trace, Host, SHELL_JS, UPSTREAM};
+use distributor_core::{agent, instance, links, native, push, trace, window_state, Host, SHELL_JS, UPSTREAM};
 use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -83,6 +83,10 @@ pub fn worker() -> ! {
 }
 
 pub fn run() {
+    // One copy at a time: a second one only brings the open window forward.
+    if !instance::acquire() {
+        return;
+    }
     distributor_core::warm();
     trace::step("run");
     tauri::Builder::default()
@@ -96,11 +100,21 @@ pub fn run() {
             trace::step("setup");
             let url = UPSTREAM.parse().expect("RPD_UPSTREAM_URL");
             let handle = app.handle().clone();
+            instance::serve({
+                let handle = handle.clone();
+                move || {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            });
             let script = format!(
                 "window.__DISTRIBUTOR_OS__ = '{}';\n{TAURI_SHELL}\n{SHELL_JS}",
                 std::env::consts::OS
             );
-            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Distributor")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 600.0)
@@ -123,6 +137,22 @@ pub fn run() {
                 // A download is saved as a copy where the user says (`download.rs`).
                 .on_download(download::handle)
                 .on_permission_request(permission);
+            // The window as it was left, when a screen still shows it.
+            if let Some(state) = window_state::load() {
+                let screens: Vec<_> = app
+                    .available_monitors()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|monitor| {
+                        let (position, size, factor) = (monitor.position(), monitor.size(), monitor.scale_factor());
+                        (position.x as f64 / factor, position.y as f64 / factor, size.width as f64 / factor, size.height as f64 / factor)
+                    })
+                    .collect();
+                builder = builder.inner_size(state.width, state.height).maximized(state.maximized);
+                if window_state::on_a_screen(&state, &screens) {
+                    builder = builder.position(state.x, state.y);
+                }
+            }
             // No frame on macOS: the page runs under the title bar and the traffic lights float over it (`shell.js` makes room and drags).
             #[cfg(target_os = "macos")]
             let builder = builder
@@ -144,6 +174,17 @@ pub fn run() {
             builder.build()?;
             trace::step("window built");
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let (Ok(factor), Ok(size), Ok(at), Ok(maximized)) =
+                    (window.scale_factor(), window.inner_size(), window.outer_position(), window.is_maximized())
+                {
+                    let (size, at) = (size.to_logical::<f64>(factor), at.to_logical::<f64>(factor));
+                    let now = window_state::Saved { x: at.x, y: at.y, width: size.width, height: size.height, maximized };
+                    window_state::save(&window_state::next(window_state::load(), now));
+                }
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running Distributor");

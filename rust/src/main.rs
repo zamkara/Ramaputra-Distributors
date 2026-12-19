@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use distributor_core::{agent, download, links, native, push, trace, Host, SHELL_JS, UPSTREAM};
+use distributor_core::{agent, download, instance, links, native, push, trace, window_state, Host, SHELL_JS, UPSTREAM};
 use serde_json::Value;
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
@@ -32,6 +32,8 @@ enum Message {
     Run(fn()),
     Exit,
     Restart,
+    /// A second copy was opened: this window comes forward.
+    Show,
 }
 
 /// What the shared bridge asks of this window; the web view lives on the event loop's thread, so it is asked there.
@@ -90,17 +92,39 @@ fn main() -> wry::Result<()> {
     if std::env::args().any(|argument| argument == "--worker") {
         push::run()
     }
+    // One copy at a time: a second one only brings the open window forward.
+    if !instance::acquire() {
+        return Ok(());
+    }
     distributor_core::warm();
     trace::step("main");
 
     let event_loop = EventLoopBuilder::<Message>::with_user_event().build();
     let host = Arc::new(WryHost(Mutex::new(event_loop.create_proxy())));
-    let window = WindowBuilder::new()
+    instance::serve({
+        let host = host.clone();
+        move || host.send(Message::Show)
+    });
+    // The window as it was left, when a screen still shows it.
+    let saved = window_state::load();
+    let screens: Vec<_> = event_loop
+        .available_monitors()
+        .map(|monitor| {
+            let (position, size, factor) = (monitor.position(), monitor.size(), monitor.scale_factor());
+            (position.x as f64 / factor, position.y as f64 / factor, size.width as f64 / factor, size.height as f64 / factor)
+        })
+        .collect();
+    let mut builder = WindowBuilder::new()
         .with_title("Distributor")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(800.0, 600.0))
-        .build(&event_loop)
-        .expect("window");
+        .with_min_inner_size(LogicalSize::new(800.0, 600.0));
+    if let Some(state) = saved {
+        builder = builder.with_inner_size(LogicalSize::new(state.width, state.height)).with_maximized(state.maximized);
+        if window_state::on_a_screen(&state, &screens) {
+            builder = builder.with_position(LogicalPosition::new(state.x, state.y));
+        }
+    }
+        let window = builder.build(&event_loop).expect("window");
     trace::step("window");
     // The notifications worker while the app is open; the window starts first, and the fetch waits its turn.
     std::thread::spawn(|| push::run_after(Duration::from_secs(5)));
@@ -216,17 +240,25 @@ fn main() -> wry::Result<()> {
                 let _ = webview.print();
             }
             Event::UserEvent(Message::Run(job)) => job(),
+            Event::UserEvent(Message::Show) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                remember(&window);
+                *flow = ControlFlow::Exit;
+            }
             Event::UserEvent(Message::Restart) => {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe).spawn();
                 }
                 *flow = ControlFlow::Exit;
             }
-            Event::UserEvent(Message::Exit)
-            | Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => *flow = ControlFlow::Exit,
+            Event::UserEvent(Message::Exit) => *flow = ControlFlow::Exit,
             _ => {}
         }
     });
@@ -245,4 +277,19 @@ fn lock_zoom(webview: &wry::WebView) {
             gtk::glib::Propagation::Proceed
         }
     });
+}
+
+/// Keeps the window's size, place and maximized state for the next start (`window_state.rs`).
+fn remember(window: &tao::window::Window) {
+    let factor = window.scale_factor();
+    let size = window.inner_size().to_logical::<f64>(factor);
+    let position = window.outer_position().map(|at| at.to_logical::<f64>(factor)).unwrap_or_default();
+    let now = window_state::Saved {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized: window.is_maximized(),
+    };
+    window_state::save(&window_state::next(window_state::load(), now));
 }
