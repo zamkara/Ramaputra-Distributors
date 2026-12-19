@@ -8,9 +8,9 @@ echo --% >/dev/null;: ' | out-null
 # on Windows set $env:DISTRIBUTOR_ACTION='uninstall' before `irm`.
 # It downloads the package of the latest GitHub Release from GitHub itself, for this system and CPU (arm64 or x64). Every build,
 # whatever its engine, has one name and one identity, so there is only one app: installing another build replaces the first.
-# Without DISTRIBUTOR_ENGINE, a terminal gets a menu: press 1, 2 or 3, no Enter. Installing again, of the same build or another,
+# Without DISTRIBUTOR_ENGINE, a terminal gets a menu: press 1 or 2, no Enter. Installing again, of the same build or another,
 # first removes the old one with all that only served it (menu entry, command, caches, unfinished updates); the data stays.
-# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; chromium; rust), DISTRIBUTOR_REPO (owner/name, default
+# Settings (environment): DISTRIBUTOR_ENGINE (webkit, the default; rust), DISTRIBUTOR_REPO (owner/name, default
 # below), DISTRIBUTOR_APP_DIR (where to install, macOS and Linux), DISTRIBUTOR_PACKAGE (a package already on disk, in place of the
 # download), DISTRIBUTOR_DRY_RUN=1 (print the download link, or list what would be removed, and stop), DISTRIBUTOR_KEEP_DATA=1
 # (when removing: keep the app's data).
@@ -132,7 +132,6 @@ if [ -z "${DISTRIBUTOR_ENGINE:-}" ] && (: </dev/tty) 2>/dev/null; then
     printf '%s\n' 'Which build of Distributor?' \
         '  1) WebKit    the system web view, the default (about 9 MB)' \
         '  2) Rust      the thinnest, the same web view (about 4 MB)' \
-        '  3) Chromium  brings its own engine (about 100 MB)' \
         '  q) quit' >/dev/tty
     saved=$(stty -g </dev/tty)
     trap 'stty "$saved" </dev/tty' EXIT INT TERM
@@ -142,7 +141,6 @@ if [ -z "${DISTRIBUTOR_ENGINE:-}" ] && (: </dev/tty) 2>/dev/null; then
         case $key in
             1) DISTRIBUTOR_ENGINE=webkit; break ;;
             2) DISTRIBUTOR_ENGINE=rust; break ;;
-            3) DISTRIBUTOR_ENGINE=chromium; break ;;
             q | Q) stty "$saved" </dev/tty; echo "Nothing was installed."; exit 0 ;;
         esac
     done
@@ -154,8 +152,8 @@ fi
 # The WebKit build keeps the names it has always had; the others carry their engine's name.
 case ${DISTRIBUTOR_ENGINE:-webkit} in
     webkit) engine= ;;
-    chromium | rust) engine=-$DISTRIBUTOR_ENGINE ;;
-    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit, chromium or rust" ;;
+    rust) engine=-$DISTRIBUTOR_ENGINE ;;
+    *) fail "unknown engine: $DISTRIBUTOR_ENGINE. Use: webkit or rust" ;;
 esac
 
 case $(uname -s) in
@@ -204,7 +202,6 @@ if [ "$(uname -s)" = Darwin ]; then
     echo "Distributor is installed in $dest. Open it from there or from Launchpad."
 else
     # Unpacked as Zed's is, into ~/.local/distributor.app (no root), and it runs on the system's own WebKitGTK and GTK
-    # (the Chromium build brings its own engine).
     prefix=${DISTRIBUTOR_APP_DIR:-$HOME/.local}
     bin=$HOME/.local/bin
     apps=$HOME/.local/share/applications
@@ -317,20 +314,18 @@ if ($action -ne 'install') {
         Write-Host 'Which build of Distributor?'
         Write-Host '  1) WebKit    the system web view, the default (about 9 MB)'
         Write-Host '  2) Rust      the thinnest, the same web view (about 4 MB)'
-        Write-Host '  3) Chromium  brings its own engine (about 100 MB)'
         Write-Host '  q) quit'
         while (-not $engine) {
             switch ([Console]::ReadKey($true).KeyChar) {
                 '1' { $engine = 'webkit' }
                 '2' { $engine = 'rust' }
-                '3' { $engine = 'chromium' }
                 { $_ -in 'q', 'Q' } { Write-Output 'Nothing was installed.'; return }
             }
         }
         Write-Host "-> $engine"
     }
     if (-not $engine) { $engine = 'webkit' }
-    if ($engine -notin 'webkit', 'chromium', 'rust') { throw "Unknown engine: $engine. Use: webkit, chromium or rust" }
+    if ($engine -notin 'webkit', 'rust') { throw "Unknown engine: $engine. Use: webkit or rust" }
     # The WebKit build keeps the names it has always had; the others carry their engine's name.
     $suffix = if ($engine -eq 'webkit') { '' } else { "-$engine" }
     $name = "distributor-ramaputra-windows-$arch$suffix-setup.exe"

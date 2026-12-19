@@ -26,10 +26,6 @@ desktop/gen/
 desktop/capabilities/
 desktop/permissions/
 
-# Desktop app, Chromium build (Electron)
-electron/node_modules/
-electron/out/
-electron/config.json
 
 # Shared core and the thin Rust shell
 core/target/

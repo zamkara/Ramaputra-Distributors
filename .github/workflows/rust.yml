@@ -1,7 +1,6 @@
 name: Desktop builds (Rust)
 
-# The thin Rust build of the desktop app (wry and tao on the system's web view, `rust/`), beside the Tauri one (desktop.yml) and
-# the Chromium one (chromium.yml). The release workflow calls it and attaches what succeeds; run alone (Actions -> Run workflow,
+# The thin Rust build of the desktop app (wry and tao on the system's web view, `rust/`), beside the Tauri one (desktop.yml). The release workflow calls it and attaches what succeeds; run alone (Actions -> Run workflow,
 # or a pull request) it keeps the packages as artifacts.
 on:
   workflow_call:
