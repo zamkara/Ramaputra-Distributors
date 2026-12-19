@@ -96,8 +96,37 @@ pub fn clear() {
 
 /// A notification of the system's own.
 pub fn show(title: &str, body: &str) {
+    show_for(title, body, None);
+}
+
+/// The page a clicked notification opens: the website's own notification log, at the record (the same address the Android app's
+/// notification opens). The type is checked as there: nothing else reaches the address.
+fn page_for(kind: &str, id: u64) -> String {
+    let kind = if !kind.is_empty() && kind.len() <= 50 && kind.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_') {
+        kind
+    } else {
+        "none"
+    };
+    format!("{}/notification-log?open_type={kind}&open_id={id}", crate::UPSTREAM)
+}
+
+/// Brings the open app to that page; when the app is not open (only the worker is), starts it there.
+fn open_page(address: &str) {
+    if crate::instance::tell(&format!("open {address}")) {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--open").arg(address).spawn();
+    }
+}
+
+/// `show`, and a click on it (where the system tells the app of one) opens `page`.
+pub fn show_for(title: &str, body: &str, page: Option<String>) {
     #[cfg(target_os = "macos")]
-    crate::macos::test(title, body);
+    {
+        let _ = &page;
+        crate::macos::test(title, body);
+    }
     #[cfg(not(target_os = "macos"))]
     {
         let mut notification = notify_rust::Notification::new();
@@ -108,7 +137,26 @@ pub fn show(title: &str, body: &str) {
         // A Windows toast needs the app's id, which its installer registers.
         #[cfg(target_os = "windows")]
         notification.app_id(APP_DIR);
-        let _ = notification.show();
+        // The freedesktop servers tell the app of a click; a Windows toast has no such call here, and opens nothing.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if page.is_some() {
+            notification.action("default", "Open");
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let (Ok(handle), Some(page)) = (notification.show(), page) {
+            std::thread::spawn(move || {
+                handle.wait_for_action(|action| {
+                    if action == "default" {
+                        open_page(&page);
+                    }
+                });
+            });
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        {
+            let _ = &page;
+            let _ = notification.show();
+        }
     }
 }
 
@@ -173,9 +221,13 @@ fn page() -> Option<bool> {
         return None;
     }
     for item in data["items"].as_array()? {
-        show(
+        show_for(
             item["title"].as_str().unwrap_or(""),
             item["body"].as_str().unwrap_or(""),
+            Some(page_for(
+                item["reference_type"].as_str().unwrap_or(""),
+                item["reference_id"].as_u64().unwrap_or(0),
+            )),
         );
     }
     let latest = data["latest_id"].as_u64()?;
@@ -217,7 +269,7 @@ fn autostart(enable: bool) {
             return;
         };
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Distributor notifications\nExec=\"{}\" --worker\nNoDisplay=true\n",
+            "[Desktop Entry]\nType=Application\nName=Distributor notifications\nExec=\"{}\" --background\nNoDisplay=true\n",
             exe.display()
         );
         if let Some(folder) = entry.parent() {
@@ -244,7 +296,7 @@ fn autostart(enable: bool) {
                 "REG_SZ",
                 "/d",
             ])
-            .arg(format!("\"{}\" --worker", exe.display()))
+            .arg(format!("\"{}\" --background", exe.display()))
             .arg("/f");
         } else {
             reg.args(["delete", KEY, "/v", "DistributorNotifications", "/f"]);

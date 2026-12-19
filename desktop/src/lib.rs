@@ -3,10 +3,18 @@
 
 mod download;
 
-use distributor_core::{agent, instance, links, native, push, trace, window_state, Host, SHELL_JS, UPSTREAM};
+use distributor_core::instance::Command;
+use distributor_core::{
+    agent, crash, instance, journal, links, native, offline, push, trace, tray, window_state, Host, SHELL_JS, UPSTREAM,
+};
 use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// The tray menu's two items, kept to change their words; present only when the app has a tray (closing the window then hides it).
+struct Tray(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>);
 
 /// Without this WebKitGTK refuses the camera, the microphone and the location on Linux; the system still asks the user where
 /// it has such a gate (macOS), or has its privacy settings (Windows).
@@ -59,6 +67,50 @@ impl Host for TauriHost {
     fn restart(&self) {
         self.0.restart();
     }
+    fn labels(&self, open: &str, quit: &str) {
+        if let Some(tray) = self.0.try_state::<Tray>() {
+            if !open.is_empty() {
+                let _ = tray.0.set_text(open);
+            }
+            if !quit.is_empty() {
+                let _ = tray.1.set_text(quit);
+            }
+        }
+    }
+}
+
+/// Brings the window forward.
+fn show(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// The tray icon with its menu, where the system has a tray; the items are kept in the app's state.
+fn make_tray(app: &tauri::App) -> tauri::Result<()> {
+    if !tray::available() {
+        return Ok(());
+    }
+    let Some((pixels, width, height)) = tray::icon() else {
+        return Ok(());
+    };
+    let open = MenuItem::with_id(app, "open", tray::OPEN, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", tray::QUIT, true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    TrayIconBuilder::new()
+        .icon(tauri::image::Image::new_owned(pixels, width, height))
+        .tooltip("Distributor")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    app.manage(Tray(open, quit));
+    Ok(())
 }
 
 /// Runs on a worker thread (async), because answering may wait for the user at a system dialog.
@@ -83,39 +135,63 @@ pub fn worker() -> ! {
 }
 
 pub fn run() {
-    // One copy at a time: a second one only brings the open window forward.
-    if !instance::acquire() {
+    let has = |flag: &str| std::env::args().any(|argument| argument == flag);
+    if has("--diagnose") {
+        crash::diagnose();
         return;
     }
+    // One copy at a time: a second one only brings the open window forward (or to the page asked for).
+    let background = has("--background");
+    let opened = instance::open_argument();
+    let message = match (&opened, background) {
+        (Some(url), _) => format!("open {url}"),
+        (None, true) => String::new(),
+        (None, false) => "show".to_owned(),
+    };
+    if !instance::acquire(&message) {
+        return;
+    }
+    // At login with no tray to live in, only the notifications run, as `--worker` does.
+    if background && !tray::available() {
+        push::run()
+    }
+    journal::note("start");
+    let context = tauri::generate_context!();
+    let version: &'static str = Box::leak(context.package_info().version.to_string().into_boxed_str());
+    let crashed = crash::start(version);
     distributor_core::warm();
     trace::step("run");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![native])
-        .setup(|app| {
+        .setup(move |app| {
             // The worker that fetches the account's notifications while the app is open (`push.rs`).
             std::thread::spawn(|| push::run_after(std::time::Duration::from_secs(5)));
             #[cfg(target_os = "macos")]
             distributor_core::macos::install_notification_delegate();
             trace::step("setup");
-            let url = window_state::page().unwrap_or_else(|| UPSTREAM.parse().expect("RPD_UPSTREAM_URL"));
+            let url = opened.clone().or_else(window_state::page).unwrap_or_else(|| UPSTREAM.parse().expect("RPD_UPSTREAM_URL"));
             let handle = app.handle().clone();
             instance::serve({
                 let handle = handle.clone();
-                move || {
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.unminimize();
-                        let _ = window.show();
-                        let _ = window.set_focus();
+                move |command| match command {
+                    Command::Show => show(&handle),
+                    Command::Open(url) => {
+                        if let Some(window) = handle.get_webview_window("main") {
+                            let _ = window.navigate(url);
+                        }
+                        show(&handle);
                     }
                 }
             });
+            make_tray(app)?;
             let script = format!(
                 "window.__DISTRIBUTOR_OS__ = '{}';\n{TAURI_SHELL}\n{SHELL_JS}",
                 std::env::consts::OS
             );
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Distributor")
+                .visible(!background)
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 600.0)
                 .user_agent(&agent::user_agent(&app.package_info().version.to_string(), agent::material()))
@@ -169,16 +245,43 @@ pub fn run() {
                     .build(),
             );
             #[cfg(target_os = "linux")]
-            lock_zoom(&builder.build()?);
+            {
+                lock_zoom(&builder.build()?);
+                distributor_core::theme::follow_system();
+            }
             #[cfg(not(target_os = "linux"))]
             builder.build()?;
             trace::step("window built");
+            // No way to the website: the offline page, which goes there by itself when there is one (`offline.rs`).
+            let offline_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if !offline::reachable() {
+                    journal::note("the website cannot be reached");
+                    // After the web view's own load has failed.
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    if let (Some(window), Ok(page)) =
+                        (offline_handle.get_webview_window("main"), serde_json::to_string(&offline::html()))
+                    {
+                        let _ = window.eval(format!("document.open();document.write({page});document.close()"));
+                    }
+                }
+            });
+            if let Some(report) = crashed {
+                std::thread::spawn(move || {
+                    push::show("Distributor closed unexpectedly", &format!("A report was saved: {}", report.display()));
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Ok(url) = window.app_handle().get_webview_window("main").map_or(Err(tauri::Error::WindowNotFound), |main| main.url()) {
                     window_state::save_page(url.as_str());
+                }
+                // Left in the tray: it opens again at once, and the notifications go on.
+                if window.app_handle().try_state::<Tray>().is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
                 if let (Ok(factor), Ok(size), Ok(at), Ok(maximized)) =
                     (window.scale_factor(), window.inner_size(), window.outer_position(), window.is_maximized())
@@ -189,6 +292,11 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Distributor");
+        .build(context)
+        .expect("error while building Distributor")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                crash::finish();
+            }
+        });
 }

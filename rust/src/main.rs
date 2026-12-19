@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use distributor_core::{agent, download, instance, links, native, push, trace, window_state, Host, SHELL_JS, UPSTREAM};
+use distributor_core::instance::Command;
+use distributor_core::{
+    agent, crash, download, instance, journal, links, native, offline, push, trace, tray, window_state, Host, SHELL_JS, UPSTREAM,
+};
 use serde_json::Value;
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
@@ -34,6 +37,14 @@ enum Message {
     Restart,
     /// A second copy was opened: this window comes forward.
     Show,
+    /// A page of the website, asked for by a clicked notification: the window goes there.
+    Open(Url),
+    /// The tray menu's item (by its id).
+    Tray(tray_icon::menu::MenuId),
+    /// The website cannot be reached: the offline page stands in (`offline.rs`).
+    Offline,
+    /// The tray menu's words in the page's language.
+    Labels(String, String),
 }
 
 /// What the shared bridge asks of this window; the web view lives on the event loop's thread, so it is asked there.
@@ -66,6 +77,29 @@ impl Host for WryHost {
     fn restart(&self) {
         self.send(Message::Restart);
     }
+    fn labels(&self, open: &str, quit: &str) {
+        self.send(Message::Labels(open.to_owned(), quit.to_owned()));
+    }
+}
+
+/// The tray icon and its two items, where the system has a tray.
+fn make_tray() -> Option<(tray_icon::TrayIcon, tray_icon::menu::MenuItem, tray_icon::menu::MenuItem)> {
+    use tray_icon::menu::{Menu, MenuItem};
+    if !tray::available() {
+        return None;
+    }
+    let (pixels, width, height) = tray::icon()?;
+    let open = MenuItem::new(tray::OPEN, true, None);
+    let quit = MenuItem::new(tray::QUIT, true, None);
+    let menu = Menu::new();
+    menu.append_items(&[&open, &quit]).ok()?;
+    let icon = tray_icon::TrayIconBuilder::new()
+        .with_icon(tray_icon::Icon::from_rgba(pixels, width, height).ok()?)
+        .with_tooltip("Distributor")
+        .with_menu(Box::new(menu))
+        .build()
+        .ok()?;
+    Some((icon, open, quit))
 }
 
 /// The save panel, off the window's thread (answering waits for the user), then the copy is made (`download.rs` in the core).
@@ -89,13 +123,31 @@ fn save_copy(temp: PathBuf) {
 
 fn main() -> wry::Result<()> {
     trace::begin();
-    if std::env::args().any(|argument| argument == "--worker") {
-        push::run()
-    }
-    // One copy at a time: a second one only brings the open window forward.
-    if !instance::acquire() {
+    let has = |flag: &str| std::env::args().any(|argument| argument == flag);
+    if has("--diagnose") {
+        crash::diagnose();
         return Ok(());
     }
+    if has("--worker") {
+        push::run()
+    }
+    // One copy at a time: a second one only brings the open window forward (or to the page asked for).
+    let background = has("--background");
+    let opened = instance::open_argument();
+    let message = match (&opened, background) {
+        (Some(url), _) => format!("open {url}"),
+        (None, true) => String::new(),
+        (None, false) => "show".to_owned(),
+    };
+    if !instance::acquire(&message) {
+        return Ok(());
+    }
+    // At login with no tray to live in, only the notifications run, as `--worker` does.
+    if background && !tray::available() {
+        push::run()
+    }
+    journal::note("start");
+    let crashed = crash::start(VERSION);
     distributor_core::warm();
     trace::step("main");
 
@@ -103,8 +155,20 @@ fn main() -> wry::Result<()> {
     let host = Arc::new(WryHost(Mutex::new(event_loop.create_proxy())));
     instance::serve({
         let host = host.clone();
-        move || host.send(Message::Show)
+        move |command| match command {
+            Command::Show => host.send(Message::Show),
+            Command::Open(url) => host.send(Message::Open(url)),
+        }
     });
+    let tray = make_tray();
+    if tray.is_some() {
+        let proxy = Mutex::new(event_loop.create_proxy());
+        tray_icon::menu::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: tray_icon::menu::MenuEvent| {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(Message::Tray(event.id));
+            }
+        })));
+    }
     // The window as it was left, when a screen still shows it.
     let saved = window_state::load();
     let screens: Vec<_> = event_loop
@@ -116,6 +180,7 @@ fn main() -> wry::Result<()> {
         .collect();
     let mut builder = WindowBuilder::new()
         .with_title("Distributor")
+        .with_visible(!background)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(800.0, 600.0));
     if let Some(state) = saved {
@@ -125,6 +190,8 @@ fn main() -> wry::Result<()> {
         }
     }
         let window = builder.build(&event_loop).expect("window");
+    #[cfg(target_os = "linux")]
+    distributor_core::theme::follow_system();
     trace::step("window");
     // The notifications worker while the app is open; the window starts first, and the fetch waits its turn.
     std::thread::spawn(|| push::run_after(Duration::from_secs(5)));
@@ -142,7 +209,7 @@ fn main() -> wry::Result<()> {
     // Without a folder of its own, the web view forgets everything when the app closes (the login too).
     let mut context = wry::WebContext::new(distributor_core::web_data_dir());
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(window_state::page().map_or_else(|| UPSTREAM.to_owned(), |url| url.to_string()))
+        .with_url(opened.or_else(window_state::page).map_or_else(|| UPSTREAM.to_owned(), |url| url.to_string()))
         .with_user_agent(agent::user_agent(VERSION, false))
         .with_initialization_script(script)
         .with_devtools(true)
@@ -174,6 +241,10 @@ fn main() -> wry::Result<()> {
                 if let Ok(mut current) = here.lock() {
                     *current = Some(url);
                 }
+                return true;
+            }
+            // The offline page (`offline.rs`) is loaded as HTML of this window's own.
+            if address == "about:blank" {
                 return true;
             }
             if matches!(url.scheme(), "mailto" | "tel") {
@@ -225,6 +296,23 @@ fn main() -> wry::Result<()> {
         webview
     };
     trace::step("web view");
+    // No way to the website: the offline page, which goes there by itself when there is one.
+    std::thread::spawn({
+        let host = host.clone();
+        move || {
+            if !offline::reachable() {
+                journal::note("the website cannot be reached");
+                // After the web view's own load has failed: a page loaded before that is replaced by its error page.
+                std::thread::sleep(Duration::from_millis(1500));
+                host.send(Message::Offline);
+            }
+        }
+    });
+    if let Some(report) = crashed {
+        std::thread::spawn(move || {
+            push::show("Distributor closed unexpectedly", &format!("A report was saved: {}", report.display()));
+        });
+    }
 
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -240,10 +328,34 @@ fn main() -> wry::Result<()> {
                 let _ = webview.print();
             }
             Event::UserEvent(Message::Run(job)) => job(),
-            Event::UserEvent(Message::Show) => {
-                window.set_minimized(false);
-                window.set_visible(true);
-                window.set_focus();
+            Event::UserEvent(Message::Show) => show(&window),
+            Event::UserEvent(Message::Open(url)) => {
+                let _ = webview.load_url(url.as_str());
+                show(&window);
+            }
+            Event::UserEvent(Message::Offline) => {
+                let _ = webview.load_html(&offline::html());
+            }
+            Event::UserEvent(Message::Labels(open, quit)) => {
+                if let Some((_, open_item, quit_item)) = &tray {
+                    if !open.is_empty() {
+                        open_item.set_text(open);
+                    }
+                    if !quit.is_empty() {
+                        quit_item.set_text(quit);
+                    }
+                }
+            }
+            Event::UserEvent(Message::Tray(id)) => {
+                if let Some((_, open_item, quit_item)) = &tray {
+                    if id == *open_item.id() {
+                        show(&window);
+                    } else if id == *quit_item.id() {
+                        remember(&window);
+                        crash::finish();
+                        *flow = ControlFlow::Exit;
+                    }
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -253,15 +365,26 @@ fn main() -> wry::Result<()> {
                 if let Ok(url) = webview.url() {
                     window_state::save_page(&url);
                 }
-                *flow = ControlFlow::Exit;
+                if tray.is_some() {
+                    // Left in the tray: it opens again at once, and the notifications go on.
+                    window.set_visible(false);
+                } else {
+                    crash::finish();
+                    *flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(Message::Restart) => {
+                journal::note("restart");
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe).spawn();
                 }
+                crash::finish();
                 *flow = ControlFlow::Exit;
             }
-            Event::UserEvent(Message::Exit) => *flow = ControlFlow::Exit,
+            Event::UserEvent(Message::Exit) => {
+                crash::finish();
+                *flow = ControlFlow::Exit;
+            }
             _ => {}
         }
     });
@@ -295,4 +418,11 @@ fn remember(window: &tao::window::Window) {
         maximized: window.is_maximized(),
     };
     window_state::save(&window_state::next(window_state::load(), now));
+}
+
+/// The window, shown and in front.
+fn show(window: &tao::window::Window) {
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.set_focus();
 }

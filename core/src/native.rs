@@ -130,7 +130,10 @@ pub fn handle(host: &dyn crate::Host, message: &Value) -> Option<Value> {
                 serde_json::json!({ "request": request, "update": crate::update::install(host, &host.version()) }),
             );
         }
-        "strings" => crate::download::set_title(text("saveCopy")),
+        "strings" => {
+            crate::download::set_title(text("saveCopy"));
+            host.labels(text("trayOpen"), text("trayQuit"));
+        }
         #[cfg(target_os = "macos")]
         "settings" | "app" => {
             macos::notifications_settings();

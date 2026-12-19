@@ -5,12 +5,18 @@
 //! `Host` for what only it can do. Nothing of the server, and no secret, is here.
 
 pub mod agent;
+pub mod crash;
 pub mod download;
 pub mod instance;
+pub mod journal;
 pub mod links;
 pub mod native;
+pub mod offline;
 pub mod push;
+#[cfg(target_os = "linux")]
+pub mod theme;
 pub mod trace;
+pub mod tray;
 pub mod window_state;
 pub mod update;
 
@@ -38,6 +44,8 @@ pub trait Host: Send + Sync {
     fn exit(&self);
     /// Quits and opens again.
     fn restart(&self);
+    /// The words of the tray menu, in the page's language (it hands them over: `native.rs`, "strings").
+    fn labels(&self, _open: &str, _quit: &str) {}
 }
 
 /// The script every shell runs in the page before its own, to run first: `window.NativePush` and the macOS title bar. A shell
