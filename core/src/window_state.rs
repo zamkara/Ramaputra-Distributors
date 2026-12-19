@@ -33,6 +33,26 @@ pub fn save(state: &Saved) {
     }
 }
 
+fn page_file() -> Option<std::path::PathBuf> {
+    Some(dirs::data_local_dir()?.join("id.co.ramaputra.dms").join("page.txt"))
+}
+
+/// The page the window was on when it closed, to open on it again: only the website's own pages, and never the sign-in or
+/// sign-out, which are where a person is sent when they must, not where they were.
+pub fn page() -> Option<url::Url> {
+    let url: url::Url = fs::read_to_string(page_file()?).ok()?.trim().parse().ok()?;
+    let home: url::Url = crate::UPSTREAM.parse().ok()?;
+    let path = url.path();
+    let own = url.origin() == home.origin() && !path.starts_with("/login") && !path.starts_with("/logout");
+    own.then_some(url)
+}
+
+pub fn save_page(url: &str) {
+    if let Some(file) = page_file() {
+        let _ = fs::write(file, url);
+    }
+}
+
 /// What to keep when the window closes: maximized, the old size and place stay (they are where it goes back to), else the new.
 pub fn next(previous: Option<Saved>, now: Saved) -> Saved {
     match (now.maximized, previous) {

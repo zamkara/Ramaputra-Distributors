@@ -98,7 +98,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             distributor_core::macos::install_notification_delegate();
             trace::step("setup");
-            let url = UPSTREAM.parse().expect("RPD_UPSTREAM_URL");
+            let url = window_state::page().unwrap_or_else(|| UPSTREAM.parse().expect("RPD_UPSTREAM_URL"));
             let handle = app.handle().clone();
             instance::serve({
                 let handle = handle.clone();
@@ -177,6 +177,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let Ok(url) = window.app_handle().get_webview_window("main").map_or(Err(tauri::Error::WindowNotFound), |main| main.url()) {
+                    window_state::save_page(url.as_str());
+                }
                 if let (Ok(factor), Ok(size), Ok(at), Ok(maximized)) =
                     (window.scale_factor(), window.inner_size(), window.outer_position(), window.is_maximized())
                 {

@@ -42,3 +42,41 @@ if (window.__DISTRIBUTOR_OS__ === 'macos') {
     true,
   )
 }
+
+// Two fingers swiping sideways on the touchpad go back and forward, as in a browser. A swipe that starts on something that
+// scrolls sideways (a wide table) scrolls it instead; pinching (Ctrl) and the mouse wheel do nothing here.
+{
+  const REACH = 120 // pixels of swipe, in one go, that count
+  const PAUSE = 250 // ms without a wheel event ends a swipe (and its momentum)
+  let sum = 0
+  let last = 0
+  let done = false
+  let blocked = false
+  const scrolls = (element, toRight) => {
+    for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(node).overflowX) || node.scrollWidth <= node.clientWidth) continue
+      if (toRight ? node.scrollLeft < node.scrollWidth - node.clientWidth - 1 : node.scrollLeft > 1) return true
+    }
+    return false
+  }
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0) return
+      if (Math.abs(event.deltaX) < Math.abs(event.deltaY) * 2) return
+      if (event.timeStamp - last > PAUSE) {
+        sum = 0
+        done = false
+        blocked = scrolls(event.target, event.deltaX > 0)
+      }
+      last = event.timeStamp
+      if (done || blocked) return
+      sum += event.deltaX
+      if (Math.abs(sum) < REACH) return
+      done = true
+      if (sum < 0) history.back()
+      else history.forward()
+    },
+    { passive: true },
+  )
+}

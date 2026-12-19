@@ -142,7 +142,7 @@ fn main() -> wry::Result<()> {
     // Without a folder of its own, the web view forgets everything when the app closes (the login too).
     let mut context = wry::WebContext::new(distributor_core::web_data_dir());
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(UPSTREAM)
+        .with_url(window_state::page().map_or_else(|| UPSTREAM.to_owned(), |url| url.to_string()))
         .with_user_agent(agent::user_agent(VERSION, false))
         .with_initialization_script(script)
         .with_devtools(true)
@@ -250,6 +250,9 @@ fn main() -> wry::Result<()> {
                 ..
             } => {
                 remember(&window);
+                if let Ok(url) = webview.url() {
+                    window_state::save_page(&url);
+                }
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(Message::Restart) => {
