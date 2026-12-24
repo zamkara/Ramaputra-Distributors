@@ -163,6 +163,21 @@ class LaunchResourceTests(unittest.TestCase):
             self.assertIn("CommandLine.arguments[2]", (output / "icon.swift").read_text())
 
 
+class WindowsDesktopIconTests(unittest.TestCase):
+    def test_application_and_installer_icons_are_kept_separate(self):
+        config = json.loads((ROOT / "desktop/tauri.conf.json").read_text())
+        self.assertIn("icons/icon.ico", config["bundle"]["icon"])
+        self.assertEqual(config["bundle"]["windows"]["nsis"]["installerIcon"], "icons/package.ico")
+
+        installer = (ROOT / "rust/installer.nsi").read_text()
+        build = (ROOT / "rust/build.sh").read_text()
+        source = (ROOT / "rust/src/main.rs").read_text()
+        self.assertIn('File "/oname=icon.ico" "${APPICON}"', installer)
+        self.assertIn('-DICON=$(win "$PWD/../desktop/icons/package.ico")', build)
+        self.assertIn('-DAPPICON=$(win "$PWD/../desktop/icons/icon.ico")', build)
+        self.assertIn(".with_window_icon(", source)
+
+
 class PushBuildTests(unittest.TestCase):
     def prepare(self, folder, **extra):
         env = dict(RPD_UPSTREAM_URL="https://example.com", RPD_IOS_BUNDLE_ID="id.co.ramaputra.dms",

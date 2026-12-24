@@ -85,6 +85,7 @@ DESKTOP
             "-DOUT=$(win "$PWD/$out/Distributor_${version_name}_${cpu}-setup.exe")" \
             "-DEXE=$(win "${CARGO_TARGET_DIR:-$PWD/target}/release/distributor.exe")" \
             "-DICON=$(win "$PWD/../desktop/icons/package.ico")" \
+            "-DAPPICON=$(win "$PWD/../desktop/icons/icon.ico")" \
             "-DVERSION=$version_name" installer.nsi
         ;;
 esac

@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
 Section
   SetOutPath "$INSTDIR"
   File "/oname=distributor.exe" "${EXE}"
-  File "/oname=icon.ico" "${ICON}"
+  File "/oname=icon.ico" "${APPICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\distributor.exe" "" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${APP}"

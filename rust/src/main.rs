@@ -202,6 +202,9 @@ fn main() -> wry::Result<()> {
         .collect();
     let mut builder = WindowBuilder::new()
         .with_title("Distributor")
+        .with_window_icon(tray::icon().and_then(|(pixels, width, height)| {
+            tao::window::Icon::from_rgba(pixels, width, height).ok()
+        }))
         .with_visible(!background)
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(800.0, 600.0));
